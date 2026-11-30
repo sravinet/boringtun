@@ -53,8 +53,8 @@ fn test_dos_attack_simulation() {
 
 #[test]
 fn test_handshake_with_rate_limiting_integration() {
-    let initiator_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
-    let responder_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let initiator_key = x25519::StaticSecret::random();
+    let responder_key = x25519::StaticSecret::random();
 
     let initiator_public = x25519::PublicKey::from(&initiator_key);
     let responder_public = x25519::PublicKey::from(&responder_key);
@@ -121,7 +121,7 @@ fn test_handshake_with_rate_limiting_integration() {
 
 #[test]
 fn test_session_key_rotation_security() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([99u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
 
@@ -163,7 +163,7 @@ fn test_session_key_rotation_security() {
 
 #[test]
 fn test_ip_spoofing_protection() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([1u8; 32]);
     let tunnel = Tunn::new(private_key, public_key, None, None, 0, None);
 
@@ -275,7 +275,7 @@ fn test_concurrent_attack_simulation() {
 
 #[test]
 fn test_replay_attack_resistance() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([200u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
 
@@ -309,7 +309,7 @@ fn test_replay_attack_resistance() {
 
 #[test]
 fn test_memory_exhaustion_attack() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([111u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
 
@@ -388,7 +388,7 @@ fn test_timing_attack_resistance() {
 
 #[test]
 fn test_protocol_state_confusion() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([77u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
 

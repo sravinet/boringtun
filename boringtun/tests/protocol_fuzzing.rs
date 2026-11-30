@@ -32,7 +32,7 @@ proptest! {
     #[test]
     fn fuzz_tunnel_decapsulation(data in arbitrary_packet_data()) {
         // Decapsulation should never panic, even with garbage data
-        let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let private_key = x25519::StaticSecret::random();
         let public_key = x25519::PublicKey::from([1u8; 32]);
         let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
         let mut dst = vec![0u8; 2048];
@@ -48,7 +48,7 @@ proptest! {
     #[test]
     fn fuzz_tunnel_encapsulation(data in wireguard_like_packet()) {
         // Encapsulation should handle various data sizes safely
-        let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let private_key = x25519::StaticSecret::random();
         let public_key = x25519::PublicKey::from([2u8; 32]);
         let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
         let mut dst = vec![0u8; 2048];
@@ -111,7 +111,7 @@ proptest! {
         packet_data in arbitrary_packet_data(),
         dst_size in 100usize..=2048
     ) {
-        let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let private_key = x25519::StaticSecret::random();
         let public_key = x25519::PublicKey::from([99u8; 32]);
         let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
 
@@ -150,7 +150,7 @@ proptest! {
         ip_bytes in prop::array::uniform16(any::<u8>()),
         test_ip_bytes in prop::array::uniform4(any::<u8>())
     ) {
-        let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let private_key = x25519::StaticSecret::random();
         let public_key = x25519::PublicKey::from([1u8; 32]);
         let tunnel = Tunn::new(private_key, public_key, None, None, 0, None);
 
@@ -175,7 +175,7 @@ proptest! {
 // Specific edge case tests
 #[test]
 fn test_empty_packet() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([1u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
     let mut dst = vec![0u8; 1024];
@@ -187,7 +187,7 @@ fn test_empty_packet() {
 
 #[test]
 fn test_single_byte_packets() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([1u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
     let mut dst = vec![0u8; 1024];
@@ -203,7 +203,7 @@ fn test_single_byte_packets() {
 fn test_oversized_packet() {
     let huge_packet = vec![0u8; 100000]; // Much larger than MTU
 
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([1u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
 
@@ -219,7 +219,7 @@ fn test_oversized_packet() {
 
 #[test]
 fn test_malformed_message_types() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([1u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
     let mut dst = vec![0u8; 1024];
@@ -236,7 +236,7 @@ fn test_malformed_message_types() {
 
 #[test]
 fn test_truncated_packets() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([1u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
     let mut dst = vec![0u8; 1024];
@@ -318,7 +318,7 @@ fn test_concurrent_fuzzing() {
 
 #[test]
 fn test_memory_exhaustion_resistance() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([1u8; 32]);
     let mut tunnel = Tunn::new(private_key, public_key, None, None, 1, None);
 

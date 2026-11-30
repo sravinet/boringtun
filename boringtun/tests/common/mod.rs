@@ -10,7 +10,7 @@ use boringtun::x25519;
 /// answers it with a cookie reply once over it. Arbitrary bytes never reach
 /// that check: they fail to parse first.
 pub fn handshake_initiations(responder: x25519::PublicKey, n: usize) -> Vec<Vec<u8>> {
-    let initiator = x25519::StaticSecret::random_from_rng(rand_core::OsRng);
+    let initiator = x25519::StaticSecret::random();
     let mut tunn = Tunn::new(initiator, responder, None, None, 1, None);
     let mut buf = vec![0u8; 2048];
     (0..n)

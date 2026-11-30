@@ -20,8 +20,8 @@ proptest! {
         _key_bytes2 in any::<[u8; 32]>()
     ) {
         // Different private keys should create different tunnels
-        let key1 = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
-        let key2 = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let key1 = x25519::StaticSecret::random();
+        let key2 = x25519::StaticSecret::random();
 
         let pub1 = x25519::PublicKey::from(&key1);
         let pub2 = x25519::PublicKey::from(&key2);
@@ -35,7 +35,7 @@ proptest! {
         data in prop::collection::vec(any::<u8>(), 1..=256)
     ) {
         // Same inputs should produce consistent tunnel behavior
-        let key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let key = x25519::StaticSecret::random();
         let public = x25519::PublicKey::from([1u8; 32]);
 
         let mut tunnel1 = Tunn::new(key.clone(), public, None, None, 1, None);
@@ -76,11 +76,9 @@ proptest! {
 
     #[test]
     fn prop_x25519_key_properties(_seed in any::<u64>()) {
-        let mut rng = rand_core::OsRng;
-
         // Generate multiple keys
-        let key1 = x25519::StaticSecret::random_from_rng(&mut rng);
-        let key2 = x25519::StaticSecret::random_from_rng(&mut rng);
+        let key1 = x25519::StaticSecret::random();
+        let key2 = x25519::StaticSecret::random();
 
         let pub1 = x25519::PublicKey::from(&key1);
         let pub2 = x25519::PublicKey::from(&key2);
@@ -227,7 +225,7 @@ proptest! {
 // Test for tunnel creation with different parameters
 #[test]
 fn test_tunnel_parameter_independence() {
-    let key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let key = x25519::StaticSecret::random();
     let peer_key = x25519::PublicKey::from([1u8; 32]);
 
     // Create tunnels with different parameters
@@ -245,7 +243,7 @@ fn test_tunnel_parameter_independence() {
 
 #[test]
 fn test_tunnel_index_uniqueness() {
-    let key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let key = x25519::StaticSecret::random();
     let peer_key = x25519::PublicKey::from([1u8; 32]);
 
     // Create multiple tunnels - they should be independent
@@ -268,7 +266,7 @@ fn test_key_generation_uniqueness() {
 
     // Generate many keys
     for _ in 0..100 {
-        let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let private_key = x25519::StaticSecret::random();
         let public_key = x25519::PublicKey::from(&private_key);
 
         // All public keys should be unique

@@ -26,7 +26,7 @@ fn test_allowed_ip_parsing_validation() {
 
 #[test]
 fn test_peer_creation_and_management() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([1u8; 32]);
     let tunnel = Tunn::new(private_key, public_key, None, None, 0, None);
 
@@ -58,7 +58,7 @@ fn test_endpoint_management() {
 
 #[test]
 fn test_tunnel_creation_and_basic_operations() {
-    let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let private_key = x25519::StaticSecret::random();
     let public_key = x25519::PublicKey::from([99u8; 32]);
 
     // Test without keepalive
@@ -92,8 +92,8 @@ fn test_allowed_ip_ordering_and_equality() {
 #[test]
 fn test_security_focused_operations() {
     // Test multiple key generation for different tunnels
-    let key1 = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
-    let key2 = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+    let key1 = x25519::StaticSecret::random();
+    let key2 = x25519::StaticSecret::random();
 
     let pub1 = x25519::PublicKey::from(&key1);
     let pub2 = x25519::PublicKey::from(&key2);
