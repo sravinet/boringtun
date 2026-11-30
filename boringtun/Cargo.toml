@@ -60,6 +60,24 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 proptest = "1.4"
 quickcheck = "1.0"
 
+# These integration tests exercise boringtun::device, which only exists
+# with the `device` feature.
+[[test]]
+name = "coverage_verification"
+required-features = ["device"]
+
+[[test]]
+name = "property_based_crypto"
+required-features = ["device"]
+
+[[test]]
+name = "protocol_fuzzing"
+required-features = ["device"]
+
+[[test]]
+name = "security_integration"
+required-features = ["device"]
+
 [lib]
 crate-type = ["staticlib", "cdylib", "rlib"]
 
