@@ -368,11 +368,11 @@ mod tests {
     fn test_timer_indexing() {
         let mut timers = Timers::new(Some(10), false);
         let test_duration = Duration::from_secs(42);
-        
+
         // Test index assignment and retrieval
         timers[TimeLastPacketReceived] = test_duration;
         assert_eq!(timers[TimeLastPacketReceived], test_duration);
-        
+
         timers[TimeSessionEstablished] = Duration::from_secs(100);
         assert_eq!(timers[TimeSessionEstablished], Duration::from_secs(100));
     }
@@ -381,7 +381,7 @@ mod tests {
     fn test_is_initiator() {
         let mut timers = Timers::new(None, false);
         assert!(!timers.is_initiator());
-        
+
         timers.is_initiator = true;
         assert!(timers.is_initiator());
     }
@@ -391,17 +391,17 @@ mod tests {
         let mut timers = Timers::new(None, false);
         timers.want_handshake = true;
         timers.want_keepalive = true;
-        
+
         // All timers should be reset to current time
         let before_clear = Instant::now().duration_since(timers.time_started);
         thread::sleep(Duration::from_millis(10));
         timers.clear();
-        
+
         // All timer values should be >= before_clear time
         for timer_val in &timers.timers {
             assert!(*timer_val >= before_clear);
         }
-        
+
         assert!(!timers.want_handshake);
         assert!(!timers.want_keepalive);
     }
@@ -409,9 +409,9 @@ mod tests {
     #[test]
     fn test_timer_tick_packet_received() {
         let mut tunn = create_test_tunn();
-        
+
         tunn.timer_tick(TimeLastPacketReceived);
-        
+
         assert!(tunn.timers.want_keepalive);
         assert!(!tunn.timers.want_handshake);
     }
@@ -419,9 +419,9 @@ mod tests {
     #[test]
     fn test_timer_tick_packet_sent() {
         let mut tunn = create_test_tunn();
-        
+
         tunn.timer_tick(TimeLastPacketSent);
-        
+
         assert!(!tunn.timers.want_keepalive);
         assert!(tunn.timers.want_handshake);
     }
@@ -431,9 +431,9 @@ mod tests {
         let mut tunn = create_test_tunn();
         let initial_want_keepalive = tunn.timers.want_keepalive;
         let initial_want_handshake = tunn.timers.want_handshake;
-        
+
         tunn.timer_tick(TimeSessionEstablished);
-        
+
         // Other timer events should not affect want flags
         assert_eq!(tunn.timers.want_keepalive, initial_want_keepalive);
         assert_eq!(tunn.timers.want_handshake, initial_want_handshake);
@@ -443,15 +443,18 @@ mod tests {
     fn test_timer_tick_session_established() {
         let mut tunn = create_test_tunn();
         let session_idx = 1;
-        
+
         tunn.timer_tick_session_established(true, session_idx);
-        
+
         assert!(tunn.timers.is_initiator);
         assert_eq!(
             tunn.timers.session_timers[session_idx % crate::noise::N_SESSIONS],
             tunn.timers[TimeCurrent]
         );
-        assert_eq!(tunn.timers[TimeSessionEstablished], tunn.timers[TimeCurrent]);
+        assert_eq!(
+            tunn.timers[TimeSessionEstablished],
+            tunn.timers[TimeCurrent]
+        );
     }
 
     #[test]
@@ -461,13 +464,13 @@ mod tests {
             let public_key = x25519::PublicKey::from([1u8; 32]);
             Tunn::new(private_key, public_key, None, Some(30), 0, None)
         };
-        
+
         let tunn_without_keepalive = {
             let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
             let public_key = x25519::PublicKey::from([1u8; 32]);
             Tunn::new(private_key, public_key, None, None, 0, None)
         };
-        
+
         assert_eq!(tunn_with_keepalive.persistent_keepalive(), Some(30));
         assert_eq!(tunn_without_keepalive.persistent_keepalive(), None);
     }
@@ -475,7 +478,7 @@ mod tests {
     #[test]
     fn test_time_since_last_handshake_no_session() {
         let tunn = create_test_tunn();
-        
+
         // No active session should return None
         assert_eq!(tunn.time_since_last_handshake(), None);
     }
@@ -483,18 +486,18 @@ mod tests {
     #[test]
     fn test_clear_all() {
         let mut tunn = create_test_tunn();
-        
+
         // Set up some state
         tunn.timers.want_handshake = true;
         tunn.timers.want_keepalive = true;
-        
+
         tunn.clear_all();
-        
+
         // Verify all state is cleared
         assert!(!tunn.timers.want_handshake);
         assert!(!tunn.timers.want_keepalive);
         assert!(tunn.packet_queue.is_empty());
-        
+
         // All sessions should be None
         for session in &tunn.sessions {
             assert!(session.is_none());
@@ -505,7 +508,7 @@ mod tests {
     fn test_update_timers_basic() {
         let mut tunn = create_test_tunn();
         let mut dst = [0u8; 1024];
-        
+
         // Basic timer update should not require action
         let result = tunn.update_timers(&mut dst);
         assert!(matches!(result, TunnResult::Done));
@@ -514,14 +517,14 @@ mod tests {
     #[test]
     fn test_session_timer_expiry() {
         let mut tunn = create_test_tunn();
-        
+
         // Set up an old session timer
         let very_old_time = Duration::from_secs(1);
         tunn.timers.session_timers[0] = very_old_time;
         let current_time = Duration::from_secs(200); // > REJECT_AFTER_TIME
-        
+
         tunn.update_session_timers(current_time);
-        
+
         // Timer should be reset to current time
         assert_eq!(tunn.timers.session_timers[0], current_time);
     }
@@ -529,14 +532,14 @@ mod tests {
     #[test]
     fn test_session_timer_not_expired() {
         let mut tunn = create_test_tunn();
-        
+
         // Set up a recent session timer
         let recent_time = Duration::from_secs(100);
         tunn.timers.session_timers[0] = recent_time;
         let current_time = Duration::from_secs(150); // < recent_time + REJECT_AFTER_TIME
-        
+
         tunn.update_session_timers(current_time);
-        
+
         // Timer should remain unchanged
         assert_eq!(tunn.timers.session_timers[0], recent_time);
     }
@@ -548,7 +551,7 @@ mod tests {
         assert!(REKEY_ATTEMPT_TIME < REJECT_AFTER_TIME);
         assert!(REKEY_TIMEOUT < REKEY_ATTEMPT_TIME);
         assert!(KEEPALIVE_TIMEOUT < REKEY_AFTER_TIME);
-        
+
         // Check specific relationships from WireGuard spec
         assert_eq!(REKEY_AFTER_TIME, Duration::from_secs(120));
         assert_eq!(REJECT_AFTER_TIME, Duration::from_secs(180));
@@ -562,7 +565,7 @@ mod tests {
     fn test_timer_name_variants() {
         // Ensure all timer variants can be used as indices
         let timers = Timers::new(None, false);
-        
+
         let _current = &timers[TimeCurrent];
         let _session = &timers[TimeSessionEstablished];
         let _handshake = &timers[TimeLastHandshakeStarted];
@@ -586,25 +589,25 @@ mod tests {
     #[test]
     fn test_timer_with_mock_instant() {
         use mock_instant::MockClock;
-        
+
         let start_time = Instant::now();
         let timers = Timers::new(Some(10), false);
-        
+
         // Advance mock time
         MockClock::advance(Duration::from_secs(5));
-        
+
         let elapsed = Instant::now().duration_since(start_time);
         assert_eq!(elapsed, Duration::from_secs(5));
-        
+
         // Timer creation time should be earlier than current mock time
         let now_duration = Instant::now().duration_since(timers.time_started);
         assert!(now_duration >= Duration::from_secs(5));
     }
 
-    #[test] 
+    #[test]
     fn test_concurrent_timer_access() {
         use std::sync::{Arc, Mutex};
-        
+
         let tunn = Arc::new(Mutex::new(create_test_tunn()));
         let handles: Vec<_> = (0..4)
             .map(|i| {
@@ -617,7 +620,7 @@ mod tests {
                         } else {
                             t.timer_tick(TimeLastPacketSent);
                         }
-                        
+
                         if j % 3 == 0 {
                             t.timer_tick_session_established(i % 2 == 0, i);
                         }
@@ -625,14 +628,16 @@ mod tests {
                 })
             })
             .collect();
-        
+
         for handle in handles {
             handle.join().unwrap();
         }
-        
+
         // Should complete without panics
         let final_tunn = tunn.lock().unwrap();
         // Just verify the timer was initialized (duration_since will be >= 0)
-        assert!(Instant::now().duration_since(final_tunn.timers.time_started) >= Duration::from_secs(0));
+        assert!(
+            Instant::now().duration_since(final_tunn.timers.time_started) >= Duration::from_secs(0)
+        );
     }
 }

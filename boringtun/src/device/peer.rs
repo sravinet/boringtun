@@ -200,7 +200,10 @@ mod tests {
 
         // Test IPv6
         let ip6 = AllowedIP::from_str("2001:db8::/32").unwrap();
-        assert_eq!(ip6.addr, IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0)));
+        assert_eq!(
+            ip6.addr,
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0))
+        );
         assert_eq!(ip6.cidr, 32);
 
         // Test host addresses
@@ -213,19 +216,19 @@ mod tests {
     fn test_allowed_ip_from_str_invalid() {
         // No CIDR
         assert!(AllowedIP::from_str("192.168.1.1").is_err());
-        
+
         // Invalid IP
         assert!(AllowedIP::from_str("999.999.999.999/24").is_err());
-        
+
         // Invalid CIDR for IPv4
         assert!(AllowedIP::from_str("192.168.1.0/33").is_err());
-        
+
         // Invalid CIDR for IPv6
         assert!(AllowedIP::from_str("2001:db8::/129").is_err());
-        
+
         // Multiple slashes
         assert!(AllowedIP::from_str("192.168.1.0/24/8").is_err());
-        
+
         // Empty string
         assert!(AllowedIP::from_str("").is_err());
     }
@@ -280,9 +283,11 @@ mod tests {
         // Should not allow IPs outside the allowed ranges
         assert!(!peer.is_allowed_ip(IpAddr::V4(Ipv4Addr::new(192, 168, 2, 1))));
         assert!(!peer.is_allowed_ip(IpAddr::V4(Ipv4Addr::new(172, 16, 1, 1))));
-        
+
         // Test IPv6
-        assert!(peer.is_allowed_ip(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1234, 0, 0, 0, 0, 1))));
+        assert!(peer.is_allowed_ip(IpAddr::V6(Ipv6Addr::new(
+            0x2001, 0xdb8, 0x1234, 0, 0, 0, 0, 1
+        ))));
         assert!(!peer.is_allowed_ip(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb9, 0, 0, 0, 0, 0, 1))));
     }
 
@@ -294,7 +299,7 @@ mod tests {
 
         let collected: Vec<(IpAddr, u8)> = peer.allowed_ips().collect();
         assert_eq!(collected.len(), 3);
-        
+
         // Check that all our test IPs are present
         let has_192_168 = collected.iter().any(|(ip, cidr)| {
             matches!(ip, IpAddr::V4(v4) if v4.octets() == [192, 168, 1, 0]) && *cidr == 24
@@ -302,10 +307,10 @@ mod tests {
         let has_10_0 = collected.iter().any(|(ip, cidr)| {
             matches!(ip, IpAddr::V4(v4) if v4.octets() == [10, 0, 0, 0]) && *cidr == 8
         });
-        let has_ipv6 = collected.iter().any(|(ip, cidr)| {
-            matches!(ip, IpAddr::V6(_)) && *cidr == 32
-        });
-        
+        let has_ipv6 = collected
+            .iter()
+            .any(|(ip, cidr)| matches!(ip, IpAddr::V6(_)) && *cidr == 32);
+
         assert!(has_192_168);
         assert!(has_10_0);
         assert!(has_ipv6);
@@ -315,10 +320,10 @@ mod tests {
     fn test_set_endpoint() {
         let tunnel = create_test_tunnel();
         let peer = Peer::new(tunnel, 1, None, &[], None);
-        
+
         let new_endpoint = SocketAddr::from_str("10.0.0.1:12345").unwrap();
         peer.set_endpoint(new_endpoint);
-        
+
         assert_eq!(peer.endpoint().addr, Some(new_endpoint));
     }
 
@@ -327,10 +332,10 @@ mod tests {
         let tunnel = create_test_tunnel();
         let initial_endpoint = SocketAddr::from_str("192.168.1.1:51820").unwrap();
         let peer = Peer::new(tunnel, 1, Some(initial_endpoint), &[], None);
-        
+
         let new_endpoint = SocketAddr::from_str("10.0.0.1:12345").unwrap();
         peer.set_endpoint(new_endpoint);
-        
+
         assert_eq!(peer.endpoint().addr, Some(new_endpoint));
     }
 
@@ -338,7 +343,7 @@ mod tests {
     fn test_shutdown_endpoint_no_connection() {
         let tunnel = create_test_tunnel();
         let peer = Peer::new(tunnel, 1, None, &[], None);
-        
+
         // Should not panic when no connection exists
         peer.shutdown_endpoint();
         assert!(peer.endpoint().conn.is_none());
@@ -350,10 +355,10 @@ mod tests {
         let index = 99999;
         let preshared = [123u8; 32];
         let peer = Peer::new(tunnel, index, None, &[], Some(preshared));
-        
+
         assert_eq!(peer.index(), index);
         assert_eq!(peer.preshared_key(), Some(&preshared));
-        
+
         // These should return tunnel values
         assert!(peer.time_since_last_handshake().is_none()); // No active session
         assert!(peer.persistent_keepalive().is_none()); // No keepalive set
@@ -364,7 +369,7 @@ mod tests {
         let tunnel = create_test_tunnel();
         let mut peer = Peer::new(tunnel, 1, None, &[], None);
         let mut buffer = [0u8; 1024];
-        
+
         // Should complete without error
         let result = peer.update_timers(&mut buffer);
         assert!(matches!(result, TunnResult::Done));
@@ -378,7 +383,7 @@ mod tests {
 
         assert!(ip1 < ip2);
         assert!(ip1 < ip3); // Same addr, smaller CIDR comes first
-        
+
         // Test equality
         let ip1_copy = AllowedIP::from_str("192.168.1.0/24").unwrap();
         assert_eq!(ip1, ip1_copy);
@@ -388,31 +393,34 @@ mod tests {
     fn test_endpoint_concurrent_access() {
         use std::sync::Arc;
         use std::thread;
-        
+
         let tunnel = create_test_tunnel();
         let peer = Arc::new(Peer::new(tunnel, 1, None, &[], None));
-        
-        let handles: Vec<_> = (0..4).map(|i| {
-            let peer_clone = Arc::clone(&peer);
-            thread::spawn(move || {
-                for j in 0..10 {
-                    let addr = SocketAddr::from_str(&format!("192.168.1.{}:{}", i, 1000 + j)).unwrap();
-                    peer_clone.set_endpoint(addr);
-                    
-                    // Read endpoint
-                    let _ = peer_clone.endpoint().addr;
-                    
-                    if j % 3 == 0 {
-                        peer_clone.shutdown_endpoint();
+
+        let handles: Vec<_> = (0..4)
+            .map(|i| {
+                let peer_clone = Arc::clone(&peer);
+                thread::spawn(move || {
+                    for j in 0..10 {
+                        let addr =
+                            SocketAddr::from_str(&format!("192.168.1.{}:{}", i, 1000 + j)).unwrap();
+                        peer_clone.set_endpoint(addr);
+
+                        // Read endpoint
+                        let _ = peer_clone.endpoint().addr;
+
+                        if j % 3 == 0 {
+                            peer_clone.shutdown_endpoint();
+                        }
                     }
-                }
+                })
             })
-        }).collect();
-        
+            .collect();
+
         for handle in handles {
             handle.join().unwrap();
         }
-        
+
         // Should complete without deadlock or panic
         assert!(peer.endpoint().addr.is_some());
     }

@@ -1,9 +1,9 @@
 // Property-based tests for public API cryptographic behavior
 // These tests validate security properties across large input spaces
 
-use boringtun::noise::{Tunn, TunnResult};
-use boringtun::noise::rate_limiter::RateLimiter;
 use boringtun::device::peer::AllowedIP;
+use boringtun::noise::rate_limiter::RateLimiter;
+use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519;
 use proptest::prelude::*;
 use std::collections::HashSet;
@@ -22,10 +22,10 @@ proptest! {
         // Different private keys should create different tunnels
         let key1 = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
         let key2 = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
-        
+
         let pub1 = x25519::PublicKey::from(&key1);
         let pub2 = x25519::PublicKey::from(&key2);
-        
+
         // Public keys should be different (with overwhelming probability)
         prop_assert_ne!(pub1.as_bytes(), pub2.as_bytes());
     }
@@ -37,17 +37,17 @@ proptest! {
         // Same inputs should produce consistent tunnel behavior
         let key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
         let public = x25519::PublicKey::from([1u8; 32]);
-        
+
         let mut tunnel1 = Tunn::new(key.clone(), public, None, None, 1, None);
         let mut tunnel2 = Tunn::new(key, public, None, None, 1, None);
-        
+
         let mut dst1 = vec![0u8; 2048];
         let mut dst2 = vec![0u8; 2048];
-        
+
         // Same operation should produce same result
         let result1 = tunnel1.encapsulate(&data, &mut dst1);
         let result2 = tunnel2.encapsulate(&data, &mut dst2);
-        
+
         // Results should have the same variant type
         prop_assert_eq!(std::mem::discriminant(&result1), std::mem::discriminant(&result2));
     }
@@ -59,35 +59,35 @@ proptest! {
         // Rate limiter should behave consistently for same inputs
         let public_key = x25519::PublicKey::from([42u8; 32]);
         let limiter = RateLimiter::new(&public_key, 100);
-        
+
         let ip = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)));
         let mut dst = vec![0u8; 1024];
-        
+
         // First call
         let result1 = limiter.verify_packet(ip, &packet_data, &mut dst);
-        
-        // Second call with same data should be consistent 
+
+        // Second call with same data should be consistent
         let mut dst2 = vec![0u8; 1024];
         let result2 = limiter.verify_packet(ip, &packet_data, &mut dst2);
-        
+
         // Both should succeed or both should fail with rate limiting
         prop_assert_eq!(std::mem::discriminant(&result1), std::mem::discriminant(&result2));
     }
 
-    #[test] 
+    #[test]
     fn prop_x25519_key_properties(_seed in any::<u64>()) {
         let mut rng = rand_core::OsRng;
-        
+
         // Generate multiple keys
         let key1 = x25519::StaticSecret::random_from_rng(&mut rng);
         let key2 = x25519::StaticSecret::random_from_rng(&mut rng);
-        
+
         let pub1 = x25519::PublicKey::from(&key1);
         let pub2 = x25519::PublicKey::from(&key2);
-        
+
         // Keys should be different (with overwhelming probability)
         prop_assert_ne!(pub1.as_bytes(), pub2.as_bytes());
-        
+
         // Public keys should always be 32 bytes
         prop_assert_eq!(pub1.as_bytes().len(), 32);
         prop_assert_eq!(pub2.as_bytes().len(), 32);
@@ -123,45 +123,48 @@ fn test_rate_limiter_basic_functionality() {
 fn test_rate_limiter_ip_specific_behavior() {
     let public_key = x25519::PublicKey::from([99u8; 32]);
     let rate_limiter = RateLimiter::new(&public_key, 100);
-    
+
     let ip1 = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)));
     let ip2 = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2)));
     let packet = b"test_packet";
-    
+
     let mut dst1 = vec![0u8; 1024];
     let mut dst2 = vec![0u8; 1024];
-    
+
     // Different IPs should be handled independently
     let result1 = rate_limiter.verify_packet(ip1, packet, &mut dst1);
     let result2 = rate_limiter.verify_packet(ip2, packet, &mut dst2);
-    
+
     // Both should be processed (both might fail due to invalid packet format, but consistently)
-    assert_eq!(std::mem::discriminant(&result1), std::mem::discriminant(&result2));
+    assert_eq!(
+        std::mem::discriminant(&result1),
+        std::mem::discriminant(&result2)
+    );
 }
 
 #[test]
 fn test_rate_limiter_response_validity() {
     let public_key = x25519::PublicKey::from([77u8; 32]);
     let rate_limiter = RateLimiter::new(&public_key, 3); // Very low limit to trigger responses
-    
+
     let mut response_count = 0;
     let test_ip = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)));
-    
+
     for i in 0..10 {
         let packet = format!("flood_packet_{}", i).into_bytes();
         let mut dst = vec![0u8; 1024];
-        
+
         match rate_limiter.verify_packet(test_ip, &packet, &mut dst) {
-            Ok(_) => {},
+            Ok(_) => {}
             Err(TunnResult::WriteToNetwork(response)) => {
                 // Valid rate limit response should be non-empty
                 assert!(!response.is_empty(), "Empty rate limit response");
                 response_count += 1;
-            },
+            }
             Err(_) => {}
         }
     }
-    
+
     println!("Generated {} rate limit responses", response_count);
 }
 
@@ -174,7 +177,7 @@ proptest! {
     ) {
         let ip = Ipv4Addr::new(a, b, c, d);
         let ip_str = format!("{}/{}", ip, cidr);
-        
+
         // Parsing keeps the address and prefix exactly as written; host bits
         // are only masked when the address is inserted into a table.
         let allowed_ip = AllowedIP::from_str(&ip_str).expect("valid IPv4 CIDR rejected");
@@ -194,7 +197,7 @@ proptest! {
     #[test]
     fn prop_allowed_ip_ordering_transitive(
         ip1 in prop::array::uniform4(0u8..=255),
-        ip2 in prop::array::uniform4(0u8..=255), 
+        ip2 in prop::array::uniform4(0u8..=255),
         ip3 in prop::array::uniform4(0u8..=255),
         cidr1 in 0u8..=32,
         cidr2 in 0u8..=32,
@@ -204,7 +207,7 @@ proptest! {
             let ip = Ipv4Addr::new(ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
             AllowedIP::from_str(&format!("{}/{}", ip, cidr))
         };
-        
+
         if let (Ok(a1), Ok(a2), Ok(a3)) = (
             make_allowed_ip(ip1, cidr1),
             make_allowed_ip(ip2, cidr2),
@@ -214,7 +217,7 @@ proptest! {
             if a1 <= a2 && a2 <= a3 {
                 prop_assert!(a1 <= a3, "Ordering not transitive");
             }
-            
+
             // Test reflexivity: a1 == a1
             prop_assert_eq!(a1, a1);
         }
@@ -226,13 +229,16 @@ proptest! {
 fn test_tunnel_parameter_independence() {
     let key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
     let peer_key = x25519::PublicKey::from([1u8; 32]);
-    
+
     // Create tunnels with different parameters
     let tunnel1 = Tunn::new(key.clone(), peer_key, None, None, 1, None);
     let tunnel2 = Tunn::new(key.clone(), peer_key, None, Some(25), 2, None);
-    
+
     // Tunnels should have different configurations
-    assert_ne!(tunnel1.persistent_keepalive(), tunnel2.persistent_keepalive());
+    assert_ne!(
+        tunnel1.persistent_keepalive(),
+        tunnel2.persistent_keepalive()
+    );
     assert_eq!(tunnel1.persistent_keepalive(), None);
     assert_eq!(tunnel2.persistent_keepalive(), Some(25));
 }
@@ -241,15 +247,15 @@ fn test_tunnel_parameter_independence() {
 fn test_tunnel_index_uniqueness() {
     let key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
     let peer_key = x25519::PublicKey::from([1u8; 32]);
-    
+
     // Create multiple tunnels - they should be independent
     let mut tunnel1 = Tunn::new(key.clone(), peer_key, None, None, 100, None);
     let mut tunnel2 = Tunn::new(key, peer_key, None, None, 200, None);
-    
+
     // Both should be valid tunnels
     let mut dst1 = vec![0u8; 1024];
     let mut dst2 = vec![0u8; 1024];
-    
+
     // Timer updates should work for both
     let _ = tunnel1.update_timers(&mut dst1);
     let _ = tunnel2.update_timers(&mut dst2);
@@ -259,14 +265,17 @@ fn test_tunnel_index_uniqueness() {
 #[test]
 fn test_key_generation_uniqueness() {
     let mut public_keys = HashSet::new();
-    
+
     // Generate many keys
     for _ in 0..100 {
         let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
         let public_key = x25519::PublicKey::from(&private_key);
-        
+
         // All public keys should be unique
-        assert!(!public_keys.contains(public_key.as_bytes()), "Duplicate public key generated");
+        assert!(
+            !public_keys.contains(public_key.as_bytes()),
+            "Duplicate public key generated"
+        );
         public_keys.insert(*public_key.as_bytes());
     }
 }
@@ -276,20 +285,23 @@ fn test_rate_limiter_independence() {
     // Rate limiters with different keys should behave independently
     let key1 = x25519::PublicKey::from([1u8; 32]);
     let key2 = x25519::PublicKey::from([2u8; 32]);
-    
+
     let limiter1 = RateLimiter::new(&key1, 5);
     let limiter2 = RateLimiter::new(&key2, 5);
-    
+
     let test_ip = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)));
     let packet = b"test packet";
-    
+
     let mut dst1 = vec![0u8; 1024];
     let mut dst2 = vec![0u8; 1024];
-    
+
     // Both should handle the same input independently
     let result1 = limiter1.verify_packet(test_ip, packet, &mut dst1);
     let result2 = limiter2.verify_packet(test_ip, packet, &mut dst2);
-    
+
     // Results should be consistent (both likely to fail due to invalid packet, but same way)
-    assert_eq!(std::mem::discriminant(&result1), std::mem::discriminant(&result2));
+    assert_eq!(
+        std::mem::discriminant(&result1),
+        std::mem::discriminant(&result2)
+    );
 }
