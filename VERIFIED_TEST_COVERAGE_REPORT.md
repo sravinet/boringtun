@@ -1,5 +1,15 @@
 # 🔒 BoringTun VERIFIED Test Coverage Report - Real Execution Results
 
+> **Correction (2026-11-30, PR #5).** This report records one run and is kept as
+> that record; two of its explanations were wrong. The two `reset_count` test
+> failures were not timing races: the tests expected `reset_count()` to act
+> within its 1s reset period, so they failed deterministically in every
+> environment, and PR #5 fixed the tests. And the DoS and rate-limiting
+> simulations counted below sent packets that fail to parse before the rate
+> limiter is consulted, so they never exercised it; PR #5 rewrote them to send
+> real handshake initiations. Counts below are from the original run, not
+> from the current tree.
+
 ## Executive Summary
 
 **✅ COMPREHENSIVE TEST EXECUTION COMPLETED WITH REAL MEASUREMENTS**  
@@ -56,10 +66,8 @@ running 72 tests
 ```
 
 **Failed Tests Identified:**
-- `noise::rate_limiter::tests::test_reset_count` - Timing-sensitive test
-- `noise::rate_limiter::tests::test_reset_count_timing` - Race condition in Docker
-
-*Note: Test failures are timing-related and common in containerized environments. Core functionality verified through successful tests.*
+- `noise::rate_limiter::tests::test_reset_count` - test bug: expected a reset inside `RESET_PERIOD` (see correction above)
+- `noise::rate_limiter::tests::test_reset_count_timing` - same test bug (see correction above)
 
 ### 📊 **Module Test Coverage (Verified)**
 
@@ -168,7 +176,7 @@ running 72 tests
 
 ### ⚠️ **Limitations Identified**
 
-- **2 Timing Tests Failed**: Race conditions in containerized environment  
+- **2 Rate Limiter Tests Failed**: deterministic test bugs, fixed in PR #5 (see correction above)
 - **9 Integration Tests Ignored**: Require full network stack (expected)
 - **Coverage Percentage**: Not extracted due to HTML parsing issues in container
 - **Container Environment**: Some tests need native environment for full execution
