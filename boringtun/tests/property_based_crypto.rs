@@ -2,11 +2,13 @@
 // These tests validate security properties across large input spaces
 
 use boringtun::device::peer::AllowedIP;
+use boringtun::noise::errors::WireGuardError;
 use boringtun::noise::rate_limiter::RateLimiter;
-use boringtun::noise::{Tunn, TunnResult};
+use boringtun::noise::{Packet, Tunn, TunnResult};
 use boringtun::x25519;
 use proptest::prelude::*;
 use std::collections::HashSet;
+use std::convert::TryInto;
 use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 
@@ -118,52 +120,63 @@ fn test_rate_limiter_basic_functionality() {
 }
 
 #[test]
-fn test_rate_limiter_ip_specific_behavior() {
+fn test_rate_limiter_budget_is_shared_across_ips() {
+    // The limit counts handshakes from every source together, so spreading a
+    // flood over many addresses does not buy each address its own budget.
     let public_key = x25519::PublicKey::from([99u8; 32]);
-    let rate_limiter = RateLimiter::new(&public_key, 100);
+    let rate_limiter = RateLimiter::new(&public_key, 2);
 
     let ip1 = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)));
     let ip2 = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2)));
-    let packet = b"test_packet";
+    let packets = common::handshake_initiations(public_key, 3);
+    let mut dst = vec![0u8; 1024];
 
-    let mut dst1 = vec![0u8; 1024];
-    let mut dst2 = vec![0u8; 1024];
-
-    // Different IPs should be handled independently
-    let result1 = rate_limiter.verify_packet(ip1, packet, &mut dst1);
-    let result2 = rate_limiter.verify_packet(ip2, packet, &mut dst2);
-
-    // Both should be processed (both might fail due to invalid packet format, but consistently)
-    assert_eq!(
-        std::mem::discriminant(&result1),
-        std::mem::discriminant(&result2)
-    );
+    assert!(rate_limiter
+        .verify_packet(ip1, &packets[0], &mut dst)
+        .is_ok());
+    assert!(rate_limiter
+        .verify_packet(ip1, &packets[1], &mut dst)
+        .is_ok());
+    // ip2 has sent nothing yet, and is still challenged
+    assert!(matches!(
+        rate_limiter.verify_packet(ip2, &packets[2], &mut dst),
+        Err(TunnResult::WriteToNetwork(_))
+    ));
 }
 
 #[test]
 fn test_rate_limiter_response_validity() {
     let public_key = x25519::PublicKey::from([77u8; 32]);
-    let rate_limiter = RateLimiter::new(&public_key, 3); // Very low limit to trigger responses
+    let limit = 3;
+    let rate_limiter = RateLimiter::new(&public_key, limit); // Very low limit to trigger responses
 
+    let mut accepted = 0;
     let mut response_count = 0;
     let test_ip = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)));
 
-    for i in 0..10 {
-        let packet = format!("flood_packet_{}", i).into_bytes();
+    for packet in common::handshake_initiations(public_key, 10) {
         let mut dst = vec![0u8; 1024];
+        // Bytes 4..8 of a handshake initiation are the sender index
+        let sender_idx = u32::from_le_bytes(packet[4..8].try_into().unwrap());
 
         match rate_limiter.verify_packet(test_ip, &packet, &mut dst) {
-            Ok(_) => {}
+            Ok(_) => accepted += 1,
             Err(TunnResult::WriteToNetwork(response)) => {
-                // Valid rate limit response should be non-empty
-                assert!(!response.is_empty(), "Empty rate limit response");
+                // A rate limit response is a cookie reply to this initiator
+                match Tunn::parse_incoming_packet(response) {
+                    Ok(Packet::PacketCookieReply(reply)) => {
+                        assert_eq!(reply.receiver_idx, sender_idx)
+                    }
+                    _ => panic!("rate limit response is not a cookie reply"),
+                }
                 response_count += 1;
             }
-            Err(_) => {}
+            Err(_) => panic!("valid handshake initiation rejected"),
         }
     }
 
-    println!("Generated {} rate limit responses", response_count);
+    assert_eq!(accepted, limit as usize);
+    assert_eq!(response_count, 10 - limit as usize);
 }
 
 // Property tests for AllowedIP parsing
@@ -280,26 +293,36 @@ fn test_key_generation_uniqueness() {
 
 #[test]
 fn test_rate_limiter_independence() {
-    // Rate limiters with different keys should behave independently
+    // Rate limiters for different keys keep separate budgets, and each only
+    // accepts handshakes whose mac1 was computed for its own key.
     let key1 = x25519::PublicKey::from([1u8; 32]);
     let key2 = x25519::PublicKey::from([2u8; 32]);
 
-    let limiter1 = RateLimiter::new(&key1, 5);
-    let limiter2 = RateLimiter::new(&key2, 5);
+    let limiter1 = RateLimiter::new(&key1, 1);
+    let limiter2 = RateLimiter::new(&key2, 1);
 
     let test_ip = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)));
-    let packet = b"test packet";
+    let for_key1 = common::handshake_initiations(key1, 2);
+    let for_key2 = common::handshake_initiations(key2, 1);
+    let mut dst = vec![0u8; 1024];
 
-    let mut dst1 = vec![0u8; 1024];
-    let mut dst2 = vec![0u8; 1024];
+    // Exhaust limiter1
+    assert!(limiter1
+        .verify_packet(test_ip, &for_key1[0], &mut dst)
+        .is_ok());
+    assert!(matches!(
+        limiter1.verify_packet(test_ip, &for_key1[1], &mut dst),
+        Err(TunnResult::WriteToNetwork(_))
+    ));
 
-    // Both should handle the same input independently
-    let result1 = limiter1.verify_packet(test_ip, packet, &mut dst1);
-    let result2 = limiter2.verify_packet(test_ip, packet, &mut dst2);
+    // limiter2's budget is untouched
+    assert!(limiter2
+        .verify_packet(test_ip, &for_key2[0], &mut dst)
+        .is_ok());
 
-    // Results should be consistent (both likely to fail due to invalid packet, but same way)
-    assert_eq!(
-        std::mem::discriminant(&result1),
-        std::mem::discriminant(&result2)
-    );
+    // A handshake for key1 fails limiter2's mac1 check
+    assert!(matches!(
+        limiter2.verify_packet(test_ip, &for_key1[0], &mut dst),
+        Err(TunnResult::Err(WireGuardError::InvalidMac))
+    ));
 }
