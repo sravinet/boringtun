@@ -149,7 +149,8 @@ fn main() {
         match daemon::daemonize(Path::new("/tmp")) {
             Ok(daemon::Role::Parent) => {
                 // recv blocks until the daemon reports; it does not return
-                // when the daemon exits, so every daemon exit path sends.
+                // when the daemon exits, so the daemon reports on every exit
+                // path, a panic included (see the hook below).
                 let mut b = [0u8; 1];
                 if sock2.recv(&mut b).is_ok() && b[0] == 1 {
                     println!("BoringTun started successfully");
@@ -159,7 +160,21 @@ fn main() {
                     exit(1);
                 }
             }
-            Ok(daemon::Role::Daemon) => {}
+            Ok(daemon::Role::Daemon) => {
+                // A panic before the daemon reports would leave the parent
+                // blocked in recv for good, so a panic reports failure first.
+                // After a successful start the parent has gone and the send
+                // fails harmlessly.
+                let panic_status = match sock1.try_clone() {
+                    Ok(sock) => sock,
+                    Err(_) => fail_startup(&sock1, None),
+                };
+                let default_hook = std::panic::take_hook();
+                std::panic::set_hook(Box::new(move |info| {
+                    let _ = panic_status.send(&[0]);
+                    default_hook(info);
+                }));
+            }
             Err(e) => {
                 // Reached in the parent when the first fork fails, and in the
                 // child or daemon otherwise; either way the parent is told.

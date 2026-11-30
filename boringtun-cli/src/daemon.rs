@@ -154,23 +154,72 @@ mod tests {
         assert_eq!(mode, 0o750, "socket mode {mode:o}");
     }
 
+    /// Whether fds 0, 1 and 2 all refer to `/dev/null`.
+    fn stdio_is_dev_null() -> bool {
+        let null = std::fs::metadata("/dev/null").unwrap().rdev();
+        (0..=2).all(|fd| {
+            // Linux exposes open fds under /proc/self/fd, macOS under /dev/fd
+            std::fs::metadata(format!("/proc/self/fd/{fd}"))
+                .or_else(|_| std::fs::metadata(format!("/dev/fd/{fd}")))
+                .map(|meta| meta.rdev() == null)
+                .unwrap_or(false)
+        })
+    }
+
     #[test]
     fn redirect_stdio_points_all_three_streams_at_dev_null() {
         let code = in_child(|| {
             if redirect_stdio().is_err() {
                 return 1;
             }
-            let null = std::fs::metadata("/dev/null").unwrap().rdev();
-            for fd in 0..=2 {
-                let path = format!("/proc/self/fd/{fd}");
-                let target = std::fs::metadata(&path)
-                    .or_else(|_| std::fs::metadata(format!("/dev/fd/{fd}")));
-                match target {
-                    Ok(meta) if meta.rdev() == null => {}
-                    _ => return 2 + fd,
-                }
+            if stdio_is_dev_null() {
+                0
+            } else {
+                2
             }
-            0
+        });
+        assert_eq!(code, 0);
+    }
+
+    #[test]
+    fn daemonize_detaches_into_a_new_session_it_does_not_lead() {
+        // The daemon reports its state on this pair; the timeout turns a
+        // daemon that never reports into a failure instead of a hang.
+        let (report, from_daemon) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        from_daemon
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let caller_sid = getsid(None).unwrap();
+        let code = in_child(move || {
+            umask(Mode::from_bits_truncate(0o000));
+            match daemonize(Path::new("/")) {
+                Ok(Role::Parent) => {
+                    let mut b = [0u8; 1];
+                    match from_daemon.recv(&mut b) {
+                        Ok(1) => b[0] as i32,
+                        _ => 90,
+                    }
+                }
+                Ok(Role::Daemon) => {
+                    let sid = getsid(None).unwrap();
+                    let state = if sid == caller_sid {
+                        1 // still in the caller's session
+                    } else if sid == getpid() {
+                        2 // session leader: could reacquire a terminal
+                    } else if umask(Mode::from_bits_truncate(DAEMON_UMASK)).bits() != DAEMON_UMASK {
+                        3
+                    } else if std::env::current_dir().ok().as_deref() != Some(Path::new("/")) {
+                        4
+                    } else if !stdio_is_dev_null() {
+                        5
+                    } else {
+                        0
+                    };
+                    let _ = report.send(&[state]);
+                    unsafe { nix::libc::_exit(0) }
+                }
+                Err(_) => 91,
+            }
         });
         assert_eq!(code, 0);
     }
