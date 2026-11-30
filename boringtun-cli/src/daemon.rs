@@ -21,7 +21,7 @@ use std::path::Path;
 use std::process::exit;
 
 /// The umask daemonize 0.5 applied by default.
-pub const DAEMON_UMASK: u32 = 0o027;
+pub const DAEMON_UMASK: nix::libc::mode_t = 0o027;
 
 /// Which side of the fork the caller is on after [`daemonize`].
 #[derive(Debug, PartialEq, Eq)]
