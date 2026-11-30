@@ -178,7 +178,7 @@ mod tests {
     use std::str::FromStr;
 
     fn create_test_tunnel() -> Tunn {
-        let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let private_key = x25519::StaticSecret::random();
         let public_key = x25519::PublicKey::from([1u8; 32]);
         Tunn::new(private_key, public_key, None, None, 0, None)
     }
