@@ -11,40 +11,35 @@ use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod common;
+
 #[test]
 fn test_dos_attack_simulation() {
     // Simulate a DoS attack with rapid requests from single IP
     let public_key = x25519::PublicKey::from([42u8; 32]);
     let rate_limiter = RateLimiter::new(&public_key, 10); // Low limit for testing
-    
+
     let attacker_ip = Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)));
     let mut dst = vec![0u8; 1024];
-    
-    // Simulate initial legitimate requests
-    for i in 0..5 {
-        let packet = format!("legitimate_request_{}", i).into_bytes();
-        match rate_limiter.verify_packet(attacker_ip, &packet, &mut dst) {
-            Ok(_) => {}, // Should succeed initially
-            Err(_) => {}, // May fail due to invalid packet format, that's ok
-        }
+    let mut packets = common::handshake_initiations(public_key, 50).into_iter();
+
+    // Initial requests, inside the limit, are accepted
+    for packet in packets.by_ref().take(10) {
+        assert!(
+            rate_limiter.verify_packet(attacker_ip, &packet, &mut dst).is_ok(),
+            "request under the limit was not accepted"
+        );
     }
-    
-    // Now simulate flood of requests
+
+    // Every request in the flood beyond the limit gets a cookie challenge
     let mut rate_limited_count = 0;
-    for i in 5..50 {
-        let packet = format!("flood_request_{}", i).into_bytes();
+    for packet in packets {
         match rate_limiter.verify_packet(attacker_ip, &packet, &mut dst) {
-            Ok(_) => {},
-            Err(TunnResult::WriteToNetwork(_)) => {
-                // Cookie challenge - rate limiting working
-                rate_limited_count += 1;
-            }
-            Err(_) => {}, // Other errors are fine
+            Err(TunnResult::WriteToNetwork(_)) => rate_limited_count += 1,
+            _ => panic!("DoS protection did not activate"),
         }
     }
-    
-    // Should have triggered rate limiting
-    assert!(rate_limited_count > 0, "DoS protection did not activate");
+    assert_eq!(rate_limited_count, 40);
     println!("✅ DoS Protection: Rate limited {} requests", rate_limited_count);
 }
 
@@ -213,20 +208,20 @@ fn test_concurrent_attack_simulation() {
     
     let start_time = Instant::now();
     
-    // Simulate multiple attackers
+    // Simulate multiple attackers, each sending real handshake initiations
     let handles: Vec<_> = (0..8).map(|attacker_id| {
         let limiter = Arc::clone(&rate_limiter);
         let counter = Arc::clone(&attack_counter);
         
+        let packets = common::handshake_initiations(public_key, 100);
+
         thread::spawn(move || {
-            for i in 0..100 {
+            for packet in packets {
                 let mut dst = vec![0u8; 1024];
                 let attacker_ip = Some(IpAddr::V4(Ipv4Addr::new(
                     (attacker_id + 1) as u8, 0, 0, 1
                 )));
-                
-                let packet = format!("attack_packet_{}_{}", attacker_id, i).into_bytes();
-                
+
                 match limiter.verify_packet(attacker_ip, &packet, &mut dst) {
                     Ok(_) => {
                         // Request succeeded
@@ -235,9 +230,7 @@ fn test_concurrent_attack_simulation() {
                         // Rate limited - this is good
                         counter.fetch_add(1, Ordering::Relaxed);
                     }
-                    Err(_) => {
-                        // Other error
-                    }
+                    Err(_) => panic!("valid handshake initiation rejected"),
                 }
                 
                 // Small delay to simulate network timing
@@ -257,8 +250,12 @@ fn test_concurrent_attack_simulation() {
     println!("✅ Concurrent Attack Test: {} requests rate-limited in {:?}", 
              rate_limited, elapsed);
     
-    // Should have triggered some rate limiting
-    assert!(rate_limited > 0, "No rate limiting occurred under concurrent attack");
+    // The limit is shared: of 8 x 100 requests, all but the first 50 are challenged
+    assert_eq!(
+        rate_limited,
+        8 * 100 - 50,
+        "rate limiting did not hold under concurrent attack"
+    );
 }
 
 #[test]

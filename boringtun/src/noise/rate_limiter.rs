@@ -229,21 +229,29 @@ mod tests {
         assert!(rate_limiter.is_under_load()); // count: 7
     }
 
+    /// Move the clock `reset_count` reads past `RESET_PERIOD`.
+    fn advance_past_reset_period() {
+        let period = Duration::from_secs(RESET_PERIOD) + Duration::from_millis(50);
+        #[cfg(feature = "mock-instant")]
+        mock_instant::MockClock::advance(period);
+        #[cfg(not(feature = "mock-instant"))]
+        thread::sleep(period);
+    }
+
     #[test]
     fn test_reset_count() {
         let public_key = dummy_public_key();
         let rate_limiter = RateLimiter::new(&public_key, 3);
-        
+
         // Fill up the counter
         assert!(!rate_limiter.is_under_load()); // count: 1
-        assert!(!rate_limiter.is_under_load()); // count: 2  
+        assert!(!rate_limiter.is_under_load()); // count: 2
         assert!(!rate_limiter.is_under_load()); // count: 3
-        assert!(rate_limiter.is_under_load());  // count: 4 (over limit)
-        
-        // Reset should clear the counter
+        assert!(rate_limiter.is_under_load()); // count: 4 (over limit)
+
+        // Once a reset period has elapsed, reset clears the counter
+        advance_past_reset_period();
         rate_limiter.reset_count();
-        
-        // Should not be under load immediately after reset
         assert!(!rate_limiter.is_under_load()); // count: 1
     }
 
@@ -251,23 +259,22 @@ mod tests {
     fn test_reset_count_timing() {
         let public_key = dummy_public_key();
         let rate_limiter = RateLimiter::new(&public_key, 1);
-        
+
         // Force to be under load
         assert!(!rate_limiter.is_under_load()); // count: 1
-        assert!(rate_limiter.is_under_load());  // count: 2
-        
-        // Reset immediately (should not reset due to timing)
+        assert!(rate_limiter.is_under_load()); // count: 2
+
+        // A reset inside the reset period is a no-op
         rate_limiter.reset_count();
-        assert!(rate_limiter.is_under_load());  // Still under load
-        
-        // Manually set last reset time to past  
-        // Note: We can't subtract Duration from sleepyinstant::Instant
-        // So we'll simulate the timing condition differently
-        thread::sleep(Duration::from_millis(50));
-        
-        // Now reset should work
+        assert!(rate_limiter.is_under_load());
+
+        // After the period it takes effect, and starts a new period
+        advance_past_reset_period();
         rate_limiter.reset_count();
-        assert!(!rate_limiter.is_under_load()); // Should reset
+        assert!(!rate_limiter.is_under_load());
+        assert!(rate_limiter.is_under_load());
+        rate_limiter.reset_count();
+        assert!(rate_limiter.is_under_load());
     }
 
     #[test]

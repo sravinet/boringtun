@@ -10,6 +10,8 @@ use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 
+mod common;
+
 // Property-based tests for tunnel cryptographic behavior
 proptest! {
     #[test]
@@ -92,30 +94,29 @@ proptest! {
     }
 }
 
-// Regular tests for rate limiter behavior 
+// Regular tests for rate limiter behavior
 #[test]
 fn test_rate_limiter_basic_functionality() {
     let public_key = x25519::PublicKey::from([42u8; 32]);
-    let rate_limiter = RateLimiter::new(&public_key, 5); // Low limit for testing
-    
+    let limit = 5;
+    let rate_limiter = RateLimiter::new(&public_key, limit); // Low limit for testing
+
     let mut dst = vec![0u8; 1024];
     let test_ip = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)));
-    
-    // Test basic functionality through public API
+
+    let mut accepted = 0;
     let mut rate_limited_count = 0;
-    for i in 0..20 {
-        let packet = format!("test_packet_{}", i).into_bytes();
+    for packet in common::handshake_initiations(public_key, 20) {
         match rate_limiter.verify_packet(test_ip, &packet, &mut dst) {
-            Ok(_) => {},
-            Err(TunnResult::WriteToNetwork(_)) => {
-                rate_limited_count += 1;
-            },
-            Err(_) => {}
+            Ok(_) => accepted += 1,
+            Err(TunnResult::WriteToNetwork(_)) => rate_limited_count += 1,
+            Err(_) => panic!("valid handshake initiation rejected"),
         }
     }
-    
-    // Should have triggered some rate limiting
-    assert!(rate_limited_count > 0, "No rate limiting triggered");
+
+    // Exactly `limit` pass; every one after that gets a cookie reply
+    assert_eq!(accepted, limit as usize);
+    assert_eq!(rate_limited_count, 20 - limit as usize);
 }
 
 #[test]
@@ -174,20 +175,20 @@ proptest! {
         let ip = Ipv4Addr::new(a, b, c, d);
         let ip_str = format!("{}/{}", ip, cidr);
         
-        match AllowedIP::from_str(&ip_str) {
-            Ok(allowed_ip) => {
-                // Should be able to round-trip
-                prop_assert_eq!(allowed_ip.cidr, cidr);
-                if let IpAddr::V4(parsed_ip) = allowed_ip.addr {
-                    // For network addresses, host bits might be zeroed
-                    let network_ip = Ipv4Addr::from(u32::from(ip) & (!0u32 << (32 - cidr)));
-                    prop_assert_eq!(parsed_ip, network_ip);
-                }
-            }
-            Err(_) => {
-                // Some combinations might be invalid, which is fine
-            }
-        }
+        // Parsing keeps the address and prefix exactly as written; host bits
+        // are only masked when the address is inserted into a table.
+        let allowed_ip = AllowedIP::from_str(&ip_str).expect("valid IPv4 CIDR rejected");
+        prop_assert_eq!(allowed_ip.cidr, cidr);
+        prop_assert_eq!(allowed_ip.addr, IpAddr::V4(ip));
+    }
+
+    #[test]
+    fn prop_allowed_ip_rejects_oversized_prefix(
+        a in 0u8..=255, b in 0u8..=255, c in 0u8..=255, d in 0u8..=255,
+        cidr in 33u16..=999
+    ) {
+        let ip_str = format!("{}/{}", Ipv4Addr::new(a, b, c, d), cidr);
+        prop_assert!(AllowedIP::from_str(&ip_str).is_err());
     }
 
     #[test]
