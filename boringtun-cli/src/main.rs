@@ -3,27 +3,26 @@
 
 use boringtun::device::drop_privileges::drop_privileges;
 use boringtun::device::{DeviceConfig, DeviceHandle};
-use clap::{Arg, Command};
-use nix::unistd::{fork, ForkResult, chdir};
-use std::env;
-use std::process;
+use clap::builder::PossibleValuesParser;
+use clap::{Arg, ArgAction, Command};
+use nix::unistd::{chdir, fork, ForkResult};
 use std::fs::File;
 use std::os::unix::net::UnixDatagram;
 use std::process::exit;
 use tracing::Level;
 
-fn check_tun_name(_v: &str) -> Result<String, String> {
+fn check_tun_name(v: &str) -> Result<String, String> {
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     {
-        if boringtun::device::tun::parse_utun_name(_v).is_ok() {
-            Ok(_v.to_string())
+        if boringtun::device::tun::parse_utun_name(v).is_ok() {
+            Ok(v.to_owned())
         } else {
             Err("Tunnel name must have the format 'utun[0-9]+', use 'utun' for automatic assignment".to_owned())
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Ok(_v.to_string())
+        Ok(v.to_owned())
     }
 }
 
@@ -34,31 +33,33 @@ fn main() {
         .args(&[
             Arg::new("INTERFACE_NAME")
                 .required(true)
+                .value_parser(check_tun_name)
                 .help("The name of the created interface"),
             Arg::new("foreground")
                 .long("foreground")
                 .short('f')
+                .action(ArgAction::SetTrue)
                 .help("Run and log in the foreground"),
             Arg::new("threads")
-                .value_parser(clap::value_parser!(usize))
                 .long("threads")
                 .short('t')
                 .env("WG_THREADS")
                 .help("Number of OS threads to use")
                 .default_value("4"),
             Arg::new("verbosity")
-                .value_parser(["error", "info", "debug", "trace"])
                 .long("verbosity")
                 .short('v')
                 .env("WG_LOG_LEVEL")
+                .value_parser(PossibleValuesParser::new([
+                    "error", "info", "debug", "trace",
+                ]))
                 .help("Log verbosity")
                 .default_value("error"),
             Arg::new("uapi-fd")
                 .long("uapi-fd")
                 .env("WG_UAPI_FD")
                 .help("File descriptor for the user API")
-                .default_value("-1")
-                .value_parser(clap::value_parser!(i32)),
+                .default_value("-1"),
             Arg::new("tun-fd")
                 .long("tun-fd")
                 .env("WG_TUN_FD")
@@ -73,27 +74,49 @@ fn main() {
             Arg::new("disable-drop-privileges")
                 .long("disable-drop-privileges")
                 .env("WG_SUDO")
+                .action(ArgAction::SetTrue)
                 .help("Do not drop sudo privileges"),
             Arg::new("disable-connected-udp")
                 .long("disable-connected-udp")
+                .action(ArgAction::SetTrue)
                 .help("Disable connected UDP sockets to each peer"),
             #[cfg(target_os = "linux")]
             Arg::new("disable-multi-queue")
                 .long("disable-multi-queue")
+                .action(ArgAction::SetTrue)
                 .help("Disable using multiple queues for the tunnel interface"),
         ])
         .get_matches();
 
     let background = !matches.get_flag("foreground");
     #[cfg(target_os = "linux")]
-    let uapi_fd: i32 = *matches.get_one::<i32>("uapi-fd").unwrap();
-    let tun_fd: isize = matches.get_one::<String>("tun-fd").unwrap().parse().unwrap();
-    let mut tun_name = matches.get_one::<String>("INTERFACE_NAME").unwrap();
+    let uapi_fd: i32 = matches
+        .get_one::<String>("uapi-fd")
+        .unwrap()
+        .parse()
+        .expect("Invalid uapi-fd value");
+    let tun_fd: isize = matches
+        .get_one::<String>("tun-fd")
+        .unwrap()
+        .parse()
+        .expect("Invalid tun-fd value");
+    let mut tun_name = matches
+        .get_one::<String>("INTERFACE_NAME")
+        .unwrap()
+        .as_str();
     if tun_fd >= 0 {
-        tun_name = matches.get_one::<String>("tun-fd").unwrap();
+        tun_name = matches.get_one::<String>("tun-fd").unwrap().as_str();
     }
-    let n_threads: usize = *matches.get_one::<usize>("threads").unwrap();
-    let log_level: Level = matches.get_one::<String>("verbosity").unwrap().parse().unwrap();
+    let n_threads: usize = matches
+        .get_one::<String>("threads")
+        .unwrap()
+        .parse()
+        .expect("Invalid threads value");
+    let log_level: Level = matches
+        .get_one::<String>("verbosity")
+        .unwrap()
+        .parse()
+        .expect("Invalid verbosity value");
 
     // Create a socketpair to communicate between forked processes
     let (sock1, sock2) = UnixDatagram::pair().unwrap();
@@ -117,30 +140,29 @@ fn main() {
             .with_ansi(false)
             .init();
 
-        // Manual daemonization using nix
+        // Daemonize with nix rather than the unmaintained `daemonize` crate
+        // (RUSTSEC-2025-0069). Same fork-then-chdir behaviour as before.
         match unsafe { fork() } {
             Ok(ForkResult::Parent { .. }) => {
-                // Parent process - wait for child to signal success
                 let mut b = [0u8; 1];
                 if sock2.recv(&mut b).is_ok() && b[0] == 1 {
                     println!("BoringTun started successfully");
-                    process::exit(0);
+                    exit(0);
                 } else {
                     eprintln!("BoringTun failed to start");
-                    process::exit(1);
+                    exit(1);
                 }
-            }
-            Ok(ForkResult::Child) => {
-                // Child process - continue execution
-                if let Err(e) = chdir("/tmp") {
-                    tracing::error!("Failed to change directory: {:?}", e);
-                    process::exit(1);
-                }
-                tracing::info!("BoringTun started successfully");
             }
             Err(e) => {
-                tracing::error!("Fork failed: {:?}", e);
-                process::exit(1);
+                eprintln!("BoringTun failed to fork: {e}");
+                exit(1);
+            }
+            Ok(ForkResult::Child) => {
+                if let Err(e) = chdir("/tmp") {
+                    tracing::error!(error = ?e);
+                    exit(1);
+                }
+                tracing::info!("BoringTun started successfully");
             }
         }
     } else {
@@ -170,8 +192,8 @@ fn main() {
     };
 
     if !matches.get_flag("disable-drop-privileges") {
-        if let Err(e) = drop_privileges() {
-            tracing::error!(message = "Failed to drop privileges", error = ?e);
+        if let Err(error) = drop_privileges() {
+            tracing::error!(?error, "Failed to drop privileges");
             sock1.send(&[0]).unwrap();
             exit(1);
         }
