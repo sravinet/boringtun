@@ -9,6 +9,7 @@ use std::fs::File;
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
 use std::process::exit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::Level;
 use tracing_appender::non_blocking::WorkerGuard;
 
@@ -29,12 +30,24 @@ fn check_tun_name(v: &str) -> Result<String, String> {
     }
 }
 
+/// Set once the daemon's start has been reported to the waiting parent.
+static STARTUP_REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// Claim the one startup report. Exactly one of the success path, a failure
+/// path and the panic hook gets to send; the parent acts on the first
+/// datagram, so a second one could only contradict it.
+fn claim_startup_report() -> bool {
+    !STARTUP_REPORTED.swap(true, Ordering::SeqCst)
+}
+
 /// Report a failed start to the waiting parent, flush the log, and exit.
 ///
 /// `exit` runs no destructors, so the log guard is dropped explicitly:
 /// without that, the error just logged never reaches the `--log` file.
 fn fail_startup(status: &UnixDatagram, log_guard: Option<WorkerGuard>) -> ! {
-    let _ = status.send(&[0]);
+    if claim_startup_report() {
+        let _ = status.send(&[0]);
+    }
     drop(log_guard);
     exit(1);
 }
@@ -162,16 +175,22 @@ fn main() {
             }
             Ok(daemon::Role::Daemon) => {
                 // A panic before the daemon reports would leave the parent
-                // blocked in recv for good, so a panic reports failure first.
-                // After a successful start the parent has gone and the send
-                // fails harmlessly.
+                // blocked in recv for good. A panic in any thread before the
+                // report (DeviceHandle::new starts the worker threads) reports
+                // failure and ends the daemon, so "failed to start" never
+                // leaves a daemon running. After the report, a panic only
+                // runs the default hook, as before.
                 let panic_status = match sock1.try_clone() {
                     Ok(sock) => sock,
                     Err(_) => fail_startup(&sock1, None),
                 };
                 let default_hook = std::panic::take_hook();
                 std::panic::set_hook(Box::new(move |info| {
-                    let _ = panic_status.send(&[0]);
+                    if claim_startup_report() {
+                        let _ = panic_status.send(&[0]);
+                        default_hook(info);
+                        exit(1);
+                    }
                     default_hook(info);
                 }));
             }
@@ -228,6 +247,13 @@ fn main() {
     }
 
     // Notify parent that tunnel initialization succeeded
+    if !claim_startup_report() {
+        // A panicking thread has already reported failure and is ending the
+        // process; do not report success behind it.
+        loop {
+            std::thread::park();
+        }
+    }
     sock1.send(&[1]).unwrap();
     drop(sock1);
 
