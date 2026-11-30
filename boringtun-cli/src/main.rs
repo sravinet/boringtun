@@ -5,11 +5,14 @@ use boringtun::device::drop_privileges::drop_privileges;
 use boringtun::device::{DeviceConfig, DeviceHandle};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, Command};
-use nix::unistd::{chdir, fork, ForkResult};
 use std::fs::File;
 use std::os::unix::net::UnixDatagram;
+use std::path::Path;
 use std::process::exit;
 use tracing::Level;
+use tracing_appender::non_blocking::WorkerGuard;
+
+mod daemon;
 
 fn check_tun_name(v: &str) -> Result<String, String> {
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
@@ -24,6 +27,16 @@ fn check_tun_name(v: &str) -> Result<String, String> {
     {
         Ok(v.to_owned())
     }
+}
+
+/// Report a failed start to the waiting parent, flush the log, and exit.
+///
+/// `exit` runs no destructors, so the log guard is dropped explicitly:
+/// without that, the error just logged never reaches the `--log` file.
+fn fail_startup(status: &UnixDatagram, log_guard: Option<WorkerGuard>) -> ! {
+    let _ = status.send(&[0]);
+    drop(log_guard);
+    exit(1);
 }
 
 fn main() {
@@ -122,28 +135,21 @@ fn main() {
     let (sock1, sock2) = UnixDatagram::pair().unwrap();
     let _ = sock1.set_nonblocking(true);
 
-    let _guard;
+    // Flushes the background log on drop. Held for the life of the process.
+    let mut log_guard = None;
 
     if background {
         let log = matches.get_one::<String>("log").unwrap();
 
+        // Open the log file before forking, so a failure reaches the terminal
+        // and a relative path still resolves against the caller's directory.
         let log_file =
             File::create(log).unwrap_or_else(|_| panic!("Could not create log file {}", log));
 
-        let (non_blocking, guard) = tracing_appender::non_blocking(log_file);
-
-        _guard = guard;
-
-        tracing_subscriber::fmt()
-            .with_max_level(log_level)
-            .with_writer(non_blocking)
-            .with_ansi(false)
-            .init();
-
-        // Daemonize with nix rather than the unmaintained `daemonize` crate
-        // (RUSTSEC-2025-0069). Same fork-then-chdir behaviour as before.
-        match unsafe { fork() } {
-            Ok(ForkResult::Parent { .. }) => {
+        match daemon::daemonize(Path::new("/tmp")) {
+            Ok(daemon::Role::Parent) => {
+                // recv blocks until the daemon reports; it does not return
+                // when the daemon exits, so every daemon exit path sends.
                 let mut b = [0u8; 1];
                 if sock2.recv(&mut b).is_ok() && b[0] == 1 {
                     println!("BoringTun started successfully");
@@ -153,18 +159,27 @@ fn main() {
                     exit(1);
                 }
             }
+            Ok(daemon::Role::Daemon) => {}
             Err(e) => {
-                eprintln!("BoringTun failed to fork: {e}");
+                // Reached in the parent when the first fork fails, and in the
+                // child or daemon otherwise; either way the parent is told.
+                eprintln!("BoringTun failed to daemonize: {e}");
+                let _ = sock1.send(&[0]);
                 exit(1);
             }
-            Ok(ForkResult::Child) => {
-                if let Err(e) = chdir("/tmp") {
-                    tracing::error!(error = ?e);
-                    exit(1);
-                }
-                tracing::info!("BoringTun started successfully");
-            }
         }
+
+        // The non-blocking writer spawns its worker thread, so it is created
+        // only after the last fork: fork copies only the calling thread.
+        let (non_blocking, guard) = tracing_appender::non_blocking(log_file);
+
+        log_guard = Some(guard);
+
+        tracing_subscriber::fmt()
+            .with_max_level(log_level)
+            .with_writer(non_blocking)
+            .with_ansi(false)
+            .init();
     } else {
         tracing_subscriber::fmt()
             .pretty()
@@ -186,16 +201,14 @@ fn main() {
         Err(e) => {
             // Notify parent that tunnel initialization failed
             tracing::error!(message = "Failed to initialize tunnel", error=?e);
-            sock1.send(&[0]).unwrap();
-            exit(1);
+            fail_startup(&sock1, log_guard);
         }
     };
 
     if !matches.get_flag("disable-drop-privileges") {
         if let Err(error) = drop_privileges() {
             tracing::error!(?error, "Failed to drop privileges");
-            sock1.send(&[0]).unwrap();
-            exit(1);
+            fail_startup(&sock1, log_guard);
         }
     }
 
