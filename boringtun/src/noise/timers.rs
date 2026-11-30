@@ -342,7 +342,7 @@ mod tests {
     use std::thread;
 
     fn create_test_tunn() -> Tunn {
-        let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+        let private_key = x25519::StaticSecret::random();
         let public_key = x25519::PublicKey::from([1u8; 32]);
         Tunn::new(private_key, public_key, None, None, 0, None)
     }
@@ -457,13 +457,13 @@ mod tests {
     #[test]
     fn test_persistent_keepalive_getter() {
         let tunn_with_keepalive = {
-            let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+            let private_key = x25519::StaticSecret::random();
             let public_key = x25519::PublicKey::from([1u8; 32]);
             Tunn::new(private_key, public_key, None, Some(30), 0, None)
         };
         
         let tunn_without_keepalive = {
-            let private_key = x25519::StaticSecret::random_from_rng(&mut rand_core::OsRng);
+            let private_key = x25519::StaticSecret::random();
             let public_key = x25519::PublicKey::from([1u8; 32]);
             Tunn::new(private_key, public_key, None, None, 0, None)
         };
