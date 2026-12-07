@@ -1,4 +1,3 @@
-// Copyright (c) 2019 Cloudflare, Inc. All rights reserved.
 // SPDX-License-Identifier: BSD-3-Clause
 
 //! The IPv6 half of the listen sockets, made optional.
