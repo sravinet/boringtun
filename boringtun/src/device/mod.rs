@@ -42,6 +42,7 @@ use crate::noise::rate_limiter::RateLimiter;
 use crate::noise::{Packet, Tunn, TunnResult};
 use crate::x25519;
 use allowed_ips::AllowedIps;
+use dual_stack::Listeners;
 use parking_lot::Mutex;
 use peer::{AllowedIP, Peer};
 use poll::{EventPoll, EventRef, WaitResult};
@@ -437,7 +438,7 @@ impl Device {
             port = udp_sock4.local_addr()?.as_socket().unwrap().port();
         }
 
-        // `None` on a host without IPv6 (#10): run IPv4-only rather than fail.
+        // `None` when IPv6 is unavailable to this process (#10): run IPv4-only.
         let udp_sock6 = dual_stack::bind_udp6(port)?;
 
         self.register_udp_handler(udp_sock4.try_clone().unwrap())?;
@@ -537,11 +538,10 @@ impl Device {
             Box::new(|d, t| {
                 let peer_map = &d.peers;
 
-                let udp4 = match d.udp4.as_ref() {
-                    Some(udp4) => udp4,
+                let listeners = match Listeners::of(d.udp4.as_ref(), d.udp6.as_ref()) {
+                    Some(listeners) => listeners,
                     None => return Action::Continue,
                 };
-                let udp6 = d.udp6.as_ref(); // `None` on a host without IPv6
 
                 // Go over each peer and invoke the timer function
                 for peer in peer_map.values() {
@@ -558,14 +558,9 @@ impl Device {
                         }
                         TunnResult::Err(e) => tracing::error!(message = "Timer error", error = ?e),
                         TunnResult::WriteToNetwork(packet) => {
-                            match endpoint_addr {
-                                SocketAddr::V4(_) => {
-                                    udp4.send_to(packet, &endpoint_addr.into()).ok()
-                                }
-                                SocketAddr::V6(_) => {
-                                    udp6.and_then(|s| s.send_to(packet, &endpoint_addr.into()).ok())
-                                }
-                            };
+                            if let Some(sock) = listeners.for_addr(&endpoint_addr) {
+                                let _: Result<_, _> = sock.send_to(packet, &endpoint_addr.into());
+                            }
                         }
                         _ => panic!("Unexpected result from update_timers"),
                     };
@@ -777,8 +772,8 @@ impl Device {
                 // * Send encapsulated packet to the peer's endpoint
                 let mtu = d.mtu.load(Ordering::Relaxed);
 
-                let udp4 = d.udp4.as_ref().expect("Not connected");
-                let udp6 = d.udp6.as_ref(); // `None` on a host without IPv6
+                let listeners =
+                    Listeners::of(d.udp4.as_ref(), d.udp6.as_ref()).expect("Not connected");
 
                 let peers = &d.peers_by_ip;
                 for _ in 0..MAX_ITR {
@@ -818,15 +813,13 @@ impl Device {
                             if let Some(conn) = endpoint.conn.as_mut() {
                                 // Prefer to send using the connected socket
                                 let _: Result<_, _> = conn.write(packet);
-                            } else if let Some(addr @ SocketAddr::V4(_)) = endpoint.addr {
-                                let _: Result<_, _> = udp4.send_to(packet, &addr.into());
-                            } else if let Some(addr @ SocketAddr::V6(_)) = endpoint.addr {
-                                match udp6 {
-                                    Some(udp6) => {
-                                        let _: Result<_, _> = udp6.send_to(packet, &addr.into());
+                            } else if let Some(addr) = endpoint.addr {
+                                match listeners.for_addr(&addr) {
+                                    Some(sock) => {
+                                        let _: Result<_, _> = sock.send_to(packet, &addr.into());
                                     }
                                     None => tracing::debug!(
-                                        message = "No IPv6 on this host; dropping packet",
+                                        message = "No IPv6 listener; dropping packet",
                                         endpoint = ?addr
                                     ),
                                 }

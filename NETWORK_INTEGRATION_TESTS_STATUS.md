@@ -40,12 +40,16 @@ workspace, so a change there would have left a green job that ran zero tests.
 1. Linux, as root (TUN creation, `ip addr`/`ip route`, `/var/run/wireguard`).
 2. `/dev/net/tun` and the `ip` command (`iproute2`).
 3. A running Docker daemon, able to pull `vkrasnov/wireguard-test`.
-4. **A kernel with IPv6.** `DeviceHandle::new` binds an IPv6 UDP socket
-   unconditionally, so on a kernel without IPv6 every test, including the
-   IPv4-only ones, fails at device creation with
-   `Address family not supported by protocol` (os error 97). The peer
-   containers also set IPv6 sysctls. This was observed in a sandbox where TUN
-   and Docker both worked; it is a property of the device, not of the tests.
+4. **A kernel with IPv6, for the peer tests.** Since #11 the device itself
+   starts IPv4-only when IPv6 sockets are unavailable (see
+   `boringtun/src/device/dual_stack.rs`). Measured on 2026-12-07 in a sandbox
+   with TUN, Docker and no IPv6: `test_wireguard_get` and `test_wireguard_set`
+   pass there, while before #11 all nine failed at device creation with
+   `Address family not supported by protocol` (os error 97). The other seven
+   still need IPv6. The IPv6 ones need it directly. The IPv4 ones start peer
+   containers that set IPv6 sysctls, and when a peer cannot start, they hang
+   in `Peer::connect` rather than fail, because its `TcpStream::connect` has
+   no timeout.
 
 ```bash
 sudo cargo test -p boringtun --features device --lib device::integration_tests -- --ignored
