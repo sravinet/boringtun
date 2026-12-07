@@ -1,167 +1,60 @@
-# BoringTun Network Integration Tests - Status and Requirements
+# BoringTun Network Integration Tests - Status
 
-## Overview
+_Updated 2026-12-07 (issue #2). The previous version of this file, dated
+December 2025, said these tests could not execute. That is no longer true;
+see [Status](#status)._
 
-The BoringTun integration tests require comprehensive network privileges to create TUN interfaces, assign IP addresses, configure routing, and run Docker containers for peer testing. This document outlines the requirements and current status.
+## The tests
 
-## Integration Tests Analysis
+`boringtun/src/device/integration_tests/mod.rs` holds nine `#[ignore]`d tests.
+Each creates a real TUN device (`utun100+`), configures it with `ip`, and talks
+WireGuard to a peer running in a Docker container (`vkrasnov/wireguard-test`,
+WireGuard plus an nginx that answers with the peer's public key).
 
-### Currently Ignored Tests (9 total)
+| Test | What it checks |
+|---|---|
+| `test_wireguard_get` / `test_wireguard_set` | UAPI socket get/set |
+| `test_wg_start_ipv4` / `_non_connected` | IPv4 tunnel, connected and unconnected UDP sockets |
+| `test_wg_start_ipv6` | IPv6 traffic over an IPv4 endpoint |
+| `test_wg_start_ipv6_endpoint` / `_not_connected` | IPv6 endpoint (Linux only) |
+| `test_wg_concurrent` / `test_wg_concurrent_v6` | concurrent peers, IPv4 and IPv6 |
 
-1. **`test_wireguard_get`** - Basic WireGuard socket communication test
-2. **`test_wireguard_set`** - WireGuard configuration management test  
-3. **`test_wg_start_ipv4_non_connected`** - IPv4 tunnel test without connected sockets
-4. **`test_wg_start_ipv4`** - Basic IPv4 tunnel functionality test
-5. **`test_wg_start_ipv6`** - Basic IPv6 tunnel functionality test
-6. **`test_wg_start_ipv6_endpoint`** - IPv6 endpoint connectivity test (Linux only)
-7. **`test_wg_start_ipv6_endpoint_not_connected`** - IPv6 endpoint without connected sockets (Linux only)
-8. **`test_wg_concurrent`** - Concurrent IPv4 connections stress test
-9. **`test_wg_concurrent_v6`** - Concurrent IPv6 connections stress test
+The whole module is compiled out on macOS (`cfg(not(target_os = "macos"))`).
 
-## System Requirements
+## Status
 
-### Privileged Operations Required
+**All nine run and pass in CI** on GitHub's `ubuntu-latest` runner, in the
+`integration-tests` job of `.github/workflows/on-push.yaml`. Measured on the
+PR #5 merge commit `740ade2` (job 142027155528): `9 passed; 0 failed`, 41 s for
+the whole module. Nothing hangs. That runner provides everything the tests need
+(root, `/dev/net/tun`, a Docker daemon and an IPv6-capable kernel) with no
+Docker-in-Docker or network-namespace setup.
 
-1. **TUN Interface Creation**
-   - macOS: `utun100+` devices via `PF_SYSTEM/SYSPROTO_CONTROL` sockets
-   - Linux: TUN device creation via `/dev/net/tun`
-   - Requires: Root privileges or `CAP_NET_ADMIN` capability
+Since #2, that job names the `device` feature explicitly and **fails unless all
+nine tests report `ok`**. Before, it ran a bare `cargo test -- --ignored` and
+compiled the suite only because `boringtun-cli` turns `device` on for the
+workspace, so a change there would have left a green job that ran zero tests.
 
-2. **Network Configuration**
-   - IP address assignment: `ifconfig` (macOS) or `ip addr` (Linux)
-   - Interface activation: `ifconfig up` or `ip link set up`
-   - Routing configuration: `route add` (macOS) or `ip route` (Linux)
-   - Requires: Root privileges or network configuration capabilities
+## Requirements to run them yourself
 
-3. **WireGuard Runtime**
-   - Unix socket creation: `/var/run/wireguard/{interface}.sock`
-   - Socket permissions and ownership management
-   - Requires: Write access to `/var/run/wireguard/`
-
-4. **Docker Container Management**
-   - Container creation with WireGuard peer simulation
-   - Network namespace isolation
-   - Volume mounting for configuration files
-   - Requires: Docker daemon access and container privileges
-
-## Enhanced Docker Environment
-
-### Dockerfile.test Improvements
-
-```dockerfile
-# Install comprehensive networking tools
-RUN apt-get install -y \
-    docker.io \
-    wireguard-tools \
-    nginx \
-    kmod
-
-# Setup WireGuard runtime directory
-RUN mkdir -p /var/run/wireguard && \
-    chmod 755 /var/run/wireguard
-
-# Enable IP forwarding
-RUN echo "net.ipv4.ip_forward=1" >> /etc/sysctl.conf && \
-    echo "net.ipv6.conf.all.forwarding=1" >> /etc/sysctl.conf
-```
-
-### Test Runner Enhancements
-
-- Comprehensive TUN interface setup
-- WireGuard runtime directory preparation
-- Docker daemon initialization (for peer containers)
-- Network forwarding configuration
-- Integration test execution with `--include-ignored` flag
-
-## Current Status: Enhanced but Privilege-Limited
-
-### ✅ Completed Enhancements
-
-1. **Compilation Fixed**: All code compiles successfully
-2. **Docker Environment**: Enhanced with networking tools and setup
-3. **Test Discovery**: All 118 tests identified and categorized
-4. **Coverage Infrastructure**: LLVM-based coverage measurement ready
-5. **Network Setup Scripts**: Comprehensive environment preparation
-6. **Documentation**: Detailed analysis of integration test requirements
-
-### ⚠️ Privilege Requirements
-
-The integration tests cannot execute in the current environment due to:
-
-1. **macOS TUN Interface Restrictions**: Creating `utun` devices requires root
-2. **Network Configuration Access**: Interface/routing setup needs privileges
-3. **Docker Container Requirements**: Full container orchestration needed
-4. **WireGuard Runtime Setup**: System-level socket management required
-
-## Execution Strategy
-
-### For Privileged Environments
-
-To run the complete test suite including integration tests:
+1. Linux, as root (TUN creation, `ip addr`/`ip route`, `/var/run/wireguard`).
+2. `/dev/net/tun` and the `ip` command (`iproute2`).
+3. A running Docker daemon, able to pull `vkrasnov/wireguard-test`.
+4. **A kernel with IPv6.** `DeviceHandle::new` binds an IPv6 UDP socket
+   unconditionally, so on a kernel without IPv6 every test, including the
+   IPv4-only ones, fails at device creation with
+   `Address family not supported by protocol` (os error 97). The peer
+   containers also set IPv6 sysctls. This was observed in a sandbox where TUN
+   and Docker both worked; it is a property of the device, not of the tests.
 
 ```bash
-# In a privileged Docker container or root environment
-docker run --privileged --cap-add=ALL --device=/dev/net/tun \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  boringtun-test
-
-# Or with sudo on native system
-sudo cargo test --features device --lib --include-ignored
+sudo cargo test -p boringtun --features device --lib device::integration_tests -- --ignored
 ```
 
-### Current Achievable Coverage
+## `Dockerfile.test` / `run-tests.sh`
 
-Without privileges, we can still execute:
-
-- **72 Unit Tests**: Full execution with comprehensive coverage
-- **43 Property-Based/Integration Tests**: Non-network integration tests
-- **Security Tests**: Attack simulation and fuzzing tests
-- **Coverage Analysis**: LLVM-based measurement of executed code
-
-## Network Integration Test Architecture
-
-### Test Infrastructure
-
-```rust
-// Creates utun100+ interfaces
-let _device = DeviceHandle::new(&name, config).unwrap();
-
-// Configures network stack
-Command::new("ip").args(["address", "add", &addr, "dev", &name])
-
-// Manages WireGuard protocol
-let path = format!("/var/run/wireguard/{}.sock", self.name);
-let mut socket = UnixStream::connect(path).unwrap();
-
-// Simulates peer containers
-peer.start_in_container(&public_key, &addr_v4, port);
-```
-
-### Security Validation Points
-
-1. **Tunnel Creation**: Verifies proper TUN device initialization
-2. **Protocol Compliance**: Tests WireGuard handshake and data flow
-3. **Network Isolation**: Validates allowed IP enforcement
-4. **Concurrent Access**: Stress tests multiple peer connections
-5. **IPv6 Support**: Dual-stack networking validation
-6. **Container Networking**: Full peer simulation environment
-
-## Conclusion
-
-The enhanced BoringTun test suite provides:
-
-- **Comprehensive Unit Testing**: 72 tests with full coverage
-- **Security Validation**: Property-based and fuzzing tests
-- **Integration Framework**: Ready for privileged execution
-- **Docker Environment**: Complete networking stack support
-
-The 9 ignored integration tests are ready to execute when run in an environment with appropriate network privileges (Docker privileged mode, root access, or CAP_NET_ADMIN capabilities).
-
-**Total Test Coverage**: 109/118 tests executable without privileges (92.4%)
-**Full Integration**: All 118 tests executable with network privileges
-
----
-
-*Generated: December 1, 2025*
-*Environment: Enhanced Docker with comprehensive networking support*
-*Status: Ready for privileged execution*
+These remain a coverage harness. `run-tests.sh` runs the network suite with
+`|| echo`, so failures there are reported as a warning, not a failure. To run
+the network tests inside that image it must be started `--privileged` with
+`/dev/net/tun`, on an IPv6-capable host, and it then starts its own `dockerd`
+for the peer containers. The CI job above is the authoritative run.
