@@ -1,4 +1,4 @@
-// Copyright (c) 2019 Cloudflare, Inc. All rights reserved.
+// Copyright (c) 2026 Sylvan Ravinet. All rights reserved.
 // SPDX-License-Identifier: BSD-3-Clause
 
 //! Detaching the process into the background.

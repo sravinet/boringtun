@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Sylvan Ravinet. All rights reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+
 // Security integration tests for critical attack paths
 // These tests validate complete security workflows and attack resistance
 

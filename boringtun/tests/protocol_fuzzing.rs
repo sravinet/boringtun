@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Sylvan Ravinet. All rights reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+
 // Protocol fuzzing tests for packet parsers and handlers
 // These tests validate robust handling of malformed and edge-case inputs
 

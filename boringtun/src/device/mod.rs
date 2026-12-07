@@ -5,6 +5,7 @@ pub mod allowed_ips;
 pub mod api;
 mod dev_lock;
 pub mod drop_privileges;
+mod dual_stack;
 #[cfg(test)]
 mod integration_tests;
 pub mod peer;
@@ -28,7 +29,7 @@ pub mod tun;
 use std::collections::HashMap;
 use std::io::{self, Write as _};
 use std::mem::MaybeUninit;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::os::unix::io::AsRawFd;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -41,6 +42,7 @@ use crate::noise::rate_limiter::RateLimiter;
 use crate::noise::{Packet, Tunn, TunnResult};
 use crate::x25519;
 use allowed_ips::AllowedIps;
+use dual_stack::Listeners;
 use parking_lot::Mutex;
 use peer::{AllowedIP, Peer};
 use poll::{EventPoll, EventRef, WaitResult};
@@ -436,15 +438,15 @@ impl Device {
             port = udp_sock4.local_addr()?.as_socket().unwrap().port();
         }
 
-        let udp_sock6 = socket2::Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
-        udp_sock6.set_reuse_address(true)?;
-        udp_sock6.bind(&SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0).into())?;
-        udp_sock6.set_nonblocking(true)?;
+        // `None` when IPv6 is unavailable to this process (#10): run IPv4-only.
+        let udp_sock6 = dual_stack::bind_udp6(port)?;
 
         self.register_udp_handler(udp_sock4.try_clone().unwrap())?;
-        self.register_udp_handler(udp_sock6.try_clone().unwrap())?;
+        if let Some(sock) = &udp_sock6 {
+            self.register_udp_handler(sock.try_clone().unwrap())?;
+        }
         self.udp4 = Some(udp_sock4);
-        self.udp6 = Some(udp_sock6);
+        self.udp6 = udp_sock6;
 
         self.listen_port = port;
 
@@ -536,9 +538,9 @@ impl Device {
             Box::new(|d, t| {
                 let peer_map = &d.peers;
 
-                let (udp4, udp6) = match (d.udp4.as_ref(), d.udp6.as_ref()) {
-                    (Some(udp4), Some(udp6)) => (udp4, udp6),
-                    _ => return Action::Continue,
+                let listeners = match Listeners::of(d.udp4.as_ref(), d.udp6.as_ref()) {
+                    Some(listeners) => listeners,
+                    None => return Action::Continue,
                 };
 
                 // Go over each peer and invoke the timer function
@@ -556,14 +558,9 @@ impl Device {
                         }
                         TunnResult::Err(e) => tracing::error!(message = "Timer error", error = ?e),
                         TunnResult::WriteToNetwork(packet) => {
-                            match endpoint_addr {
-                                SocketAddr::V4(_) => {
-                                    udp4.send_to(packet, &endpoint_addr.into()).ok()
-                                }
-                                SocketAddr::V6(_) => {
-                                    udp6.send_to(packet, &endpoint_addr.into()).ok()
-                                }
-                            };
+                            if let Some(sock) = listeners.for_addr(&endpoint_addr) {
+                                let _: Result<_, _> = sock.send_to(packet, &endpoint_addr.into());
+                            }
                         }
                         _ => panic!("Unexpected result from update_timers"),
                     };
@@ -775,8 +772,8 @@ impl Device {
                 // * Send encapsulated packet to the peer's endpoint
                 let mtu = d.mtu.load(Ordering::Relaxed);
 
-                let udp4 = d.udp4.as_ref().expect("Not connected");
-                let udp6 = d.udp6.as_ref().expect("Not connected");
+                let listeners =
+                    Listeners::of(d.udp4.as_ref(), d.udp6.as_ref()).expect("Not connected");
 
                 let peers = &d.peers_by_ip;
                 for _ in 0..MAX_ITR {
@@ -816,10 +813,16 @@ impl Device {
                             if let Some(conn) = endpoint.conn.as_mut() {
                                 // Prefer to send using the connected socket
                                 let _: Result<_, _> = conn.write(packet);
-                            } else if let Some(addr @ SocketAddr::V4(_)) = endpoint.addr {
-                                let _: Result<_, _> = udp4.send_to(packet, &addr.into());
-                            } else if let Some(addr @ SocketAddr::V6(_)) = endpoint.addr {
-                                let _: Result<_, _> = udp6.send_to(packet, &addr.into());
+                            } else if let Some(addr) = endpoint.addr {
+                                match listeners.for_addr(&addr) {
+                                    Some(sock) => {
+                                        let _: Result<_, _> = sock.send_to(packet, &addr.into());
+                                    }
+                                    None => tracing::debug!(
+                                        message = "No IPv6 listener; dropping packet",
+                                        endpoint = ?addr
+                                    ),
+                                }
                             } else {
                                 tracing::error!("No endpoint");
                             }
