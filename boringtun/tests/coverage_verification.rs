@@ -1,3 +1,6 @@
+// Copyright (c) 2025 Sylvan Ravinet. All rights reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+
 // Integration test to verify our test coverage improvements
 // This validates that our enhanced security-focused tests work correctly
 

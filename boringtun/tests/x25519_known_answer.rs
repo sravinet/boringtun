@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Sylvan Ravinet. All rights reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+
 //! Known-answer tests pinning the X25519 output boringtun's handshake uses.
 //!
 //! The expected values were produced by this crate on `x25519-dalek` 2.0.1

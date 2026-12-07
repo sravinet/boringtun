@@ -1,3 +1,6 @@
+// Copyright (c) 2025 Sylvan Ravinet. All rights reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+
 // Property-based tests for public API cryptographic behavior
 // These tests validate security properties across large input spaces
 

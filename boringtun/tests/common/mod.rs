@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Sylvan Ravinet. All rights reserved.
+// SPDX-License-Identifier: BSD-3-Clause
+
 // Shared helpers for the integration tests.
 
 use boringtun::noise::{Tunn, TunnResult};
