@@ -255,18 +255,39 @@ mod tests {
         assert!(!rate_limiter.is_under_load()); // count: 1
     }
 
+    /// A limiter of `limit` 1, pushed under load, then given a `reset_count()`
+    /// that provably fell inside `RESET_PERIOD`.
+    ///
+    /// `created` is read before `RateLimiter::new` sets `last_reset`, and
+    /// `checked` after `reset_count` read its clock, so `checked - created`
+    /// bounds the interval `reset_count` measured. An attempt a slow runner
+    /// stretched past the period proves nothing either way, so it is retried
+    /// rather than judged; never getting a judgeable attempt is a failure, so
+    /// the assertion cannot pass by being skipped (#8).
+    fn limiter_reset_inside_period() -> RateLimiter {
+        const ATTEMPTS: usize = 5;
+        for _ in 0..ATTEMPTS {
+            let created = Instant::now();
+            let rate_limiter = RateLimiter::new(&dummy_public_key(), 1);
+            assert!(!rate_limiter.is_under_load()); // count: 1
+            assert!(rate_limiter.is_under_load()); // count: 2
+            rate_limiter.reset_count();
+            let checked = Instant::now();
+            if checked.duration_since(created) < Duration::from_secs(RESET_PERIOD) {
+                // A reset inside the reset period is a no-op
+                assert!(rate_limiter.is_under_load());
+                return rate_limiter;
+            }
+        }
+        panic!(
+            "no attempt in {} fit inside RESET_PERIOD; the runner is too slow to judge",
+            ATTEMPTS
+        );
+    }
+
     #[test]
     fn test_reset_count_timing() {
-        let public_key = dummy_public_key();
-        let rate_limiter = RateLimiter::new(&public_key, 1);
-
-        // Force to be under load
-        assert!(!rate_limiter.is_under_load()); // count: 1
-        assert!(rate_limiter.is_under_load()); // count: 2
-
-        // A reset inside the reset period is a no-op
-        rate_limiter.reset_count();
-        assert!(rate_limiter.is_under_load());
+        let rate_limiter = limiter_reset_inside_period();
 
         // After the period it takes effect, and starts a new period
         advance_past_reset_period();
