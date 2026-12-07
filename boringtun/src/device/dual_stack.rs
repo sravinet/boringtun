@@ -8,8 +8,10 @@
 //! a policy denies this process the family (a seccomp filter, such as systemd's
 //! `RestrictAddressFamilies=` without `AF_INET6`). The device used to fail to
 //! start in both, even for an IPv4-only tunnel (cloudflare/boringtun#71,
-//! sravinet/boringtun#10). It now runs IPv4-only, and says so once at `warn`
-//! naming both possible causes, since the errno alone cannot tell them apart.
+//! sravinet/boringtun#10). It now runs IPv4-only, and says so at `warn` each
+//! time the listen sockets are opened (at startup and on every `listen_port`
+//! change), naming both possible causes, since the errno alone cannot tell
+//! them apart.
 //! Every other error (a port in use, a bind refused) still fails the start.
 //!
 //! [`Listeners`] is the one place that decides which listen socket serves an

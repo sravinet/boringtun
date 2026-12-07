@@ -47,9 +47,10 @@ workspace, so a change there would have left a green job that ran zero tests.
    pass there, while before #11 all nine failed at device creation with
    `Address family not supported by protocol` (os error 97). The other seven
    still need IPv6. The IPv6 ones need it directly. The IPv4 ones start peer
-   containers that set IPv6 sysctls, and when a peer cannot start, they hang
-   in `Peer::connect` rather than fail, because its `TcpStream::connect` has
-   no timeout.
+   containers that set IPv6 sysctls, and when a peer cannot start they fail
+   slowly rather than promptly: `Peer::connect` makes 5 attempts before it
+   panics, each bounded only by the kernel's SYN timeout (about 2 minutes at
+   the default `tcp_syn_retries` of 6), so roughly 10 minutes per test.
 
 ```bash
 sudo cargo test -p boringtun --features device --lib device::integration_tests -- --ignored
