@@ -18,7 +18,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// Fail, rather than hang, when the device stops answering its API socket.
     const API_TIMEOUT: Duration = Duration::from_secs(60);
@@ -563,7 +563,15 @@ mod tests {
             std::io::ErrorKind::AddrInUse
         );
         assert_eq!(wg.wg_set_port(next_port()), "errno=0\n\n");
-        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, previous_port)).unwrap();
+
+        // Processes spawned by parallel tests hold a copy of the closed socket
+        // until they exec, so the port may take a moment to become free.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Err(e) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, previous_port)) {
+            assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse);
+            assert!(Instant::now() < deadline, "previous port is still in use");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Test if wireguard can handle simple ipv4 connections, don't use a connected socket
