@@ -1,0 +1,141 @@
+name: publish-crates
+
+# Publishes this fork's crates to Artify tenant `captain` on
+# cargo.artify.monster, the private registry every CaptainEmpower repository
+# consumes its sibling crates from. CaptainEmpower/meshup (mesh-tunnel), and through it CaptainEmpower/debbie, depend on this fork;
+# taking it from the registry instead of a git URL lets debbie's CI build with
+# no GitHub credential for this repository.
+#
+# Same shape as debbie-cloud's publish-crates.yml:
+#
+# - **It publishes a named revision, unchanged.** `rev` must be a full SHA and
+#   an ancestor of the default branch; the job checks it out and runs
+#   `cargo publish` without `--allow-dirty`.
+# - **A version already on the registry is skipped, never overwritten.**
+# - **Dry run is the default**: package and verify, publish nothing. A pull
+#   request that touches a manifest, the lockfile or this file runs the same
+#   dry run on its head.
+# - **No stored registry secret.** The job trades its GitHub OIDC identity for
+#   a short-lived token; the tenant's binding for this repository grants write
+#   only to this workflow on the default branch.
+# - **No private-repository credential.** This crate has no git dependency on
+#   another CaptainEmpower repository, so the job needs none.
+on:
+  workflow_dispatch:
+    inputs:
+      rev:
+        description: Commit to publish (full SHA, an ancestor of the default branch)
+        required: true
+        type: string
+      dry_run:
+        description: Package and verify, publish nothing
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/publish-crates-captain.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  # Never cancel an upload in flight: a cancelled publish is a version that
+  # may or may not exist.
+  group: publish-crates-captain-${{ inputs.rev || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_REGISTRIES_CAPTAIN_INDEX: sparse+https://cargo.artify.monster/t/captain/
+  CARGO_REGISTRIES_CAPTAIN_CREDENTIAL_PROVIDER: cargo:token
+  CARGO_REGISTRY_DEFAULT: crates-io
+  CRATES: "boringtun"
+  REV: ${{ inputs.rev || github.event.pull_request.head.sha }}
+  DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run }}
+
+jobs:
+  publish:
+    name: cargo publish (${{ (github.event_name == 'pull_request' || inputs.dry_run) && 'dry run' || 'publish' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: A dispatch publishes only a revision on the default branch
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::dispatch from $DEFAULT_BRANCH, not $GITHUB_REF"; exit 1
+          fi
+          if ! printf '%s' "$REV" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::rev must be a full 40-character SHA, got '$REV'"; exit 1
+          fi
+          if ! git merge-base --is-ancestor "$REV" "origin/$DEFAULT_BRANCH"; then
+            echo "::error::$REV is not an ancestor of $DEFAULT_BRANCH"; exit 1
+          fi
+          git checkout --quiet --detach "$REV"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exchange this job's OIDC identity for a short-lived registry token
+        env:
+          ARTIFY_AUDIENCE: https://artify.monster
+          ARTIFY_REGISTRY: https://cargo.artify.monster
+          SCOPES: ${{ (github.event_name == 'pull_request' || inputs.dry_run) && '["packages:read"]' || '["packages:read","packages:write"]' }}
+        run: |
+          set -euo pipefail
+          jwt="$(curl -sS --fail-with-body \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$ARTIFY_AUDIENCE" \
+            | jq -er .value)"
+          if ! resp="$(curl -sS --fail-with-body -X POST "$ARTIFY_REGISTRY/-/oidc/token" \
+              -H "Authorization: Bearer $jwt" \
+              -H 'content-type: application/json' \
+              -d "{\"scopes\":$SCOPES,\"ttl_seconds\":1800}")"; then
+            echo "::error::OIDC exchange rejected by $ARTIFY_REGISTRY. This job needs the tenant captain binding for ${GITHUB_REPOSITORY} admitting ${GITHUB_REF}. Response: ${resp:-<none>}"
+            exit 1
+          fi
+          token="$(printf '%s' "$resp" | jq -er .token)"
+          echo "::add-mask::$token"
+          echo "CARGO_REGISTRIES_CAPTAIN_TOKEN=$token" >> "$GITHUB_ENV"
+      - name: Skip versions the registry already has
+        run: |
+          set -euo pipefail
+          meta="$(cargo metadata --format-version 1 --no-deps)"
+          pending=""
+          for crate in $CRATES; do
+            version="$(printf '%s' "$meta" | jq -er --arg c "$crate" '.packages[] | select(.name == $c) | .version')"
+            case ${#crate} in
+              1) path="1/$crate" ;;
+              2) path="2/$crate" ;;
+              3) path="3/${crate:0:1}/$crate" ;;
+              *) path="${crate:0:2}/${crate:2:2}/$crate" ;;
+            esac
+            if curl -sS --fail -H "Authorization: $CARGO_REGISTRIES_CAPTAIN_TOKEN" \
+                "https://cargo.artify.monster/t/captain/$path" 2>/dev/null \
+                | jq -e --arg v "$version" 'select(.vers == $v)' >/dev/null 2>&1; then
+              echo "$crate $version is already published; skipping"
+            else
+              echo "$crate $version to publish"
+              pending="$pending -p $crate"
+            fi
+          done
+          echo "PENDING=$pending" >> "$GITHUB_ENV"
+      - name: Publish (or verify, on a dry run)
+        if: ${{ env.PENDING != '' }}
+        env:
+          DRY: ${{ (github.event_name == 'pull_request' || inputs.dry_run) && '--dry-run' || '' }}
+        run: |
+          set -euo pipefail
+          locked=""
+          if [ -f Cargo.lock ]; then locked=--locked; fi
+          # shellcheck disable=SC2086
+          cargo publish --registry captain $locked $DRY $PENDING
+      - name: Report
+        run: echo "crates=[$CRATES] pending=[${PENDING:-}] rev=$REV dry_run=$DRY_RUN"
