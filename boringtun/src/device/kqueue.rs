@@ -299,7 +299,7 @@ impl<H> EventPoll<H> {
             (self.custom.lock(), (-index - 1) as usize)
         };
 
-        if let Some(mut event) = events[index].take() {
+        if let Some(mut event) = events.get_mut(index).and_then(Option::take) {
             // Properly remove any previous event first
             event.event.flags = EV_DELETE;
             kevent(self.kqueue, &event.event, 1, null_mut(), 0, null());
@@ -333,5 +333,33 @@ impl<'a, H> EventGuard<'a, H> {
     /// Stub: only used for Linux-specific features.
     pub fn fd(&self) -> i32 {
         -1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_an_fd_past_the_last_event_is_a_no_op() {
+        let poll = EventPoll::<()>::new().unwrap();
+        unsafe { poll.clear_event_by_fd(1000) };
+    }
+
+    #[test]
+    fn clearing_an_event_drops_its_handler() {
+        use std::os::unix::io::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::sync::Arc;
+
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let handler = Arc::new(());
+        let poll = EventPoll::new().unwrap();
+        poll.new_event(socket.as_raw_fd(), Arc::clone(&handler))
+            .unwrap();
+        assert_eq!(Arc::strong_count(&handler), 2);
+
+        unsafe { poll.clear_event_by_fd(socket.as_raw_fd()) };
+        assert_eq!(Arc::strong_count(&handler), 1);
     }
 }

@@ -12,12 +12,16 @@ mod tests {
     use ring::rand::{SecureRandom, SystemRandom};
     use std::fmt::Write as _;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
     use std::os::unix::net::UnixStream;
     use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::thread;
+    use std::time::Duration;
+
+    /// Fail, rather than hang, when the device stops answering its API socket.
+    const API_TIMEOUT: Duration = Duration::from_secs(60);
 
     static NEXT_IFACE_IDX: AtomicUsize = AtomicUsize::new(100); // utun 100+ should be vacant during testing on CI
     static NEXT_PORT: AtomicUsize = AtomicUsize::new(61111); // Use ports starting with 61111, hoping we don't run into a taken port 🤷
@@ -398,6 +402,7 @@ mod tests {
             let path = format!("/var/run/wireguard/{}.sock", self.name);
 
             let mut socket = UnixStream::connect(path).unwrap();
+            socket.set_read_timeout(Some(API_TIMEOUT)).unwrap();
             write!(socket, "get=1\n\n").unwrap();
 
             let mut ret = String::new();
@@ -409,6 +414,7 @@ mod tests {
         fn wg_set(&self, setting: &str) -> String {
             let path = format!("/var/run/wireguard/{}.sock", self.name);
             let mut socket = UnixStream::connect(path).unwrap();
+            socket.set_read_timeout(Some(API_TIMEOUT)).unwrap();
             write!(socket, "set=1\n{}\n\n", setting).unwrap();
 
             let mut ret = String::new();
@@ -535,6 +541,29 @@ mod tests {
                 allowed_ips[1].cidr
             )
         );
+    }
+
+    /// Test that changing the listen port stops listening on the previous one
+    #[test]
+    #[ignore]
+    fn test_wg_set_port_releases_previous_port() {
+        let wg = WGHandle::init(next_ip(), next_ip_v6());
+        let previous_port: u16 = wg
+            .wg_get()
+            .lines()
+            .find_map(|line| line.strip_prefix("listen_port="))
+            .unwrap()
+            .parse()
+            .unwrap();
+
+        assert_eq!(
+            UdpSocket::bind((Ipv4Addr::UNSPECIFIED, previous_port))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AddrInUse
+        );
+        assert_eq!(wg.wg_set_port(next_port()), "errno=0\n\n");
+        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, previous_port)).unwrap();
     }
 
     /// Test if wireguard can handle simple ipv4 connections, don't use a connected socket
