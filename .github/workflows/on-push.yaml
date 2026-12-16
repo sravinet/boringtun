@@ -11,6 +11,7 @@ jobs:
   # Based on the ci here: https://github.com/tokio-rs/tokio/blob/master/.github/workflows/ci.yml
   all-systems-go:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs:
       - check_features
       - clippy
@@ -23,6 +24,7 @@ jobs:
 
   test-windows:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions-rs/toolchain@v1
@@ -40,6 +42,7 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest ]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions-rs/toolchain@v1
@@ -53,6 +56,7 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest ]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions-rs/toolchain@v1
@@ -66,6 +70,7 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest ]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions-rs/toolchain@v1
@@ -78,6 +83,7 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest ]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions-rs/toolchain@v1
@@ -91,6 +97,7 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest ]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions-rs/toolchain@v1
@@ -101,7 +108,7 @@ jobs:
       - if: runner.os != 'Linux'
         run: cargo test -- --ignored
       # Linux: name the `device` feature rather than inherit it from
-      # boringtun-cli, and require all nine network tests to have run and
+      # boringtun-cli, and require all ten network tests to have run and
       # passed, so a feature or cfg change cannot turn this job into a green
       # run of zero tests (#2).
       - if: runner.os == 'Linux'
@@ -111,4 +118,4 @@ jobs:
           cargo test --workspace --features boringtun/device -- --ignored 2>&1 | tee ignored.log
           ran=$(grep -cE '^test device::integration_tests::tests::[a-z0-9_]+ \.\.\. ok$' ignored.log || true)
           echo "network integration tests passed: $ran"
-          test "$ran" -eq 9
+          test "$ran" -eq 10

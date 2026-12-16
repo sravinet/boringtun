@@ -340,8 +340,10 @@ impl<H> EventPoll<H> {
     pub unsafe fn clear_event_by_fd(&self, index: RawFd) {
         let mut events = self.events.lock();
         assert!(index >= 0);
-        if events[index as usize].take().is_some() {
+        if let Some(event) = events.get_mut(index as usize).and_then(Option::take) {
+            // Deregister before dropping the handler, which may close the fd
             epoll_ctl(self.epoll, EPOLL_CTL_DEL, index, null_mut());
+            drop(event);
         }
     }
 }
@@ -412,5 +414,33 @@ pub fn block_signal(signal: c_int) -> Result<sigset_t, String> {
             return Err(io::Error::last_os_error().to_string());
         }
         Ok(sigset)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_an_fd_past_the_last_event_is_a_no_op() {
+        let poll = EventPoll::<()>::new().unwrap();
+        unsafe { poll.clear_event_by_fd(1000) };
+    }
+
+    #[test]
+    fn clearing_an_event_drops_its_handler() {
+        use std::os::unix::io::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::sync::Arc;
+
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let handler = Arc::new(());
+        let poll = EventPoll::new().unwrap();
+        poll.new_event(socket.as_raw_fd(), Arc::clone(&handler))
+            .unwrap();
+        assert_eq!(Arc::strong_count(&handler), 2);
+
+        unsafe { poll.clear_event_by_fd(socket.as_raw_fd()) };
+        assert_eq!(Arc::strong_count(&handler), 1);
     }
 }

@@ -139,8 +139,8 @@ pub struct Device {
     fwmark: Option<u32>,
 
     iface: Arc<TunSocket>,
-    udp4: Option<socket2::Socket>,
-    udp6: Option<socket2::Socket>,
+    udp4: Option<Arc<socket2::Socket>>,
+    udp6: Option<Arc<socket2::Socket>>,
 
     yield_notice: Option<EventRef>,
     exit_notice: Option<EventRef>,
@@ -441,9 +441,13 @@ impl Device {
         // `None` when IPv6 is unavailable to this process (#10): run IPv4-only.
         let udp_sock6 = dual_stack::bind_udp6(port)?;
 
-        self.register_udp_handler(udp_sock4.try_clone().unwrap())?;
+        // The handler shares the device's socket rather than a duplicate, so the
+        // fd cleared above is the fd that was registered.
+        let udp_sock4 = Arc::new(udp_sock4);
+        let udp_sock6 = udp_sock6.map(Arc::new);
+        self.register_udp_handler(Arc::clone(&udp_sock4))?;
         if let Some(sock) = &udp_sock6 {
-            self.register_udp_handler(sock.try_clone().unwrap())?;
+            self.register_udp_handler(Arc::clone(sock))?;
         }
         self.udp4 = Some(udp_sock4);
         self.udp6 = udp_sock6;
@@ -538,7 +542,7 @@ impl Device {
             Box::new(|d, t| {
                 let peer_map = &d.peers;
 
-                let listeners = match Listeners::of(d.udp4.as_ref(), d.udp6.as_ref()) {
+                let listeners = match Listeners::of(d.udp4.as_deref(), d.udp6.as_deref()) {
                     Some(listeners) => listeners,
                     None => return Action::Continue,
                 };
@@ -587,7 +591,7 @@ impl Device {
             .stop_notification(self.yield_notice.as_ref().unwrap())
     }
 
-    fn register_udp_handler(&self, udp: socket2::Socket) -> Result<(), Error> {
+    fn register_udp_handler(&self, udp: Arc<socket2::Socket>) -> Result<(), Error> {
         self.queue.new_event(
             udp.as_raw_fd(),
             Box::new(move |d, t| {
@@ -773,7 +777,7 @@ impl Device {
                 let mtu = d.mtu.load(Ordering::Relaxed);
 
                 let listeners =
-                    Listeners::of(d.udp4.as_ref(), d.udp6.as_ref()).expect("Not connected");
+                    Listeners::of(d.udp4.as_deref(), d.udp6.as_deref()).expect("Not connected");
 
                 let peers = &d.peers_by_ip;
                 for _ in 0..MAX_ITR {

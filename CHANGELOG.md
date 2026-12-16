@@ -5,6 +5,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- changing `listen_port` now closes the previous listen sockets, and can no longer panic and leave the device unresponsive
+
 ## [0.7.1] - 2026-05-01
 
 ### Security

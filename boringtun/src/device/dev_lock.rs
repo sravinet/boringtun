@@ -40,6 +40,18 @@ impl<T: ?Sized> Lock<T> {
     }
 }
 
+/// Lets waiting readers and writers proceed once a write attempt is over, even
+/// if it panicked: otherwise every later `read` would wait forever.
+struct WriteIntent<'a>(&'a (Mutex<bool>, Condvar));
+
+impl Drop for WriteIntent<'_> {
+    fn drop(&mut self) {
+        let (lock, cvar) = self.0;
+        *lock.lock() = false;
+        cvar.notify_all();
+    }
+}
+
 pub struct LockReadGuard<'a, T: 'a + ?Sized> {
     wants_write: &'a (Mutex<bool>, Condvar),
     inner: RwLockReadGuard<'a, T>,
@@ -77,25 +89,19 @@ impl<'a, T: ?Sized> LockReadGuard<'a, T> {
             });
         }
 
+        let _write_intent = WriteIntent(self.wants_write);
+
         // Second stage is to run the prep function
         prep_func(&*self.inner);
 
         let lock = RwLockReadGuard::rwlock(&self.inner);
 
         // Third stage is to perform our op under a write lock
-        let ret = Some(RwLockReadGuard::unlocked(&mut self.inner, move || {
+        Some(RwLockReadGuard::unlocked(&mut self.inner, move || {
             // There is no race here because wants_write blocks other threads
             let mut write_access = lock.write();
             mut_func(&mut *write_access)
-        }));
-
-        // Finally signal other threads
-        let (ref lock, ref cvar) = &self.wants_write;
-        let mut wants_write = lock.lock();
-        *wants_write = false;
-        cvar.notify_all();
-
-        ret
+        }))
     }
 }
 
@@ -104,5 +110,31 @@ impl<'a, T: ?Sized> Deref for LockReadGuard<'a, T> {
 
     fn deref(&self) -> &T {
         &self.inner
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::{mpsc, Arc};
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn panicking_writer_does_not_block_later_readers() {
+        let lock = Arc::new(Lock::new(7));
+
+        let writer = catch_unwind(AssertUnwindSafe(|| {
+            lock.read()
+                .try_writeable(|_| {}, |_| -> () { panic!("writer failed") })
+        }));
+        assert!(writer.is_err());
+
+        let (sender, receiver) = mpsc::channel();
+        let reader_lock = Arc::clone(&lock);
+        thread::spawn(move || sender.send(*reader_lock.read()));
+
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(7));
     }
 }
